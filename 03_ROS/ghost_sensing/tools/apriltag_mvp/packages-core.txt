@@ -4,3 +4,4 @@ ros-humble-apriltag-ros
 ros-humble-image-proc
 ros-humble-tf2-ros
 ros-humble-rosbag2
+ros-humble-foxglove-bridge

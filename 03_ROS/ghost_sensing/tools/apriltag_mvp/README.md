@@ -12,7 +12,7 @@ The launch and configuration live in [`launch/apriltag.launch.py`](../../launch/
 
 This estimates tags relative to the camera, not the robot's field position. It does not start robot control or feed the EKF. The D435 uses RGB only here; it has no IMU. Camera mounting TF and surveyed field landmarks are needed later for robot localization.
 
-**Progress as of October 11, 2026:** the D435 streams in Ubuntu 22.04 on WSL 2, the ROS processing pipeline publishes detection messages, and the operator reports valid data in the monitoring terminal. Local camera/processing bring-up is working. A retained sample with a nonempty tag ID and a measured pose is still needed to document tag-identification and pose accuracy. This does not yet validate robot localization or Jetson deployment. See the [session record](#validation-status-and-session-record) for evidence and remaining work.
+**Progress as of November 28, 2026:** the D435 streamed in Ubuntu 22.04 on WSL 2, and the team reports that the live stack returned the correct AprilTag ID during a test a few weeks earlier. Detection has therefore been demonstrated by operator report. The ID, image, and pose comparison were not retained in this repository, so measured pose accuracy still needs documenting. This does not yet validate robot localization or Jetson deployment. See the [session record](#validation-status-and-session-record) for evidence and remaining work.
 
 ## Scope and deployment handoff
 
@@ -22,7 +22,7 @@ The deployment team can reuse these reviewable artifacts:
 
 | Artifact | Purpose |
 | --- | --- |
-| [`packages-core.txt`](packages-core.txt) | ROS base, actual AprilTag node, image rectification, TF tools, and bag replay. |
+| [`packages-core.txt`](packages-core.txt) | ROS base, AprilTag node, image rectification, TF tools, bag replay, and optional Foxglove Bridge. |
 | [`packages-camera.txt`](packages-camera.txt) | Optional RealSense ROS packages and USB inspection tool. |
 | [`setup_dependencies.sh`](setup_dependencies.sh) | Installs/checks those manifests on Ubuntu 22.04 and enforces detector version >= 3.4.0. Defaults to a read-only check. |
 | [`apriltag.yaml`](../../config/apriltag.yaml), [`apriltag_camera.yaml`](../../config/apriltag_camera.yaml), and [`apriltag.launch.py`](../../launch/apriltag.launch.py) | Shared detector settings, persistent camera/QoS settings, and ROS wiring. |
@@ -189,6 +189,32 @@ Verify the camera frame from the image header if your driver uses different name
 
 For a live image, run `ros2 run rqt_image_view rqt_image_view` under WSLg and select `/camera/camera/color/image_rect`. This shows the image; upstream `apriltag_ros` does not supply the old custom bounding-box preview. RViz's TF display can show tag frames. Topic/TF checks work without a GUI.
 
+## 5. Visualize the live ROS graph in Foxglove
+
+Foxglove is a development viewer. It connects to ROS through Foxglove Bridge and does not run a simulation or alter detector/localization data. Install the bridge with the other core packages above, then source ROS in a separate Ubuntu terminal while the AprilTag launch is running:
+
+```bash
+source /opt/ros/humble/setup.bash
+ros2 launch foxglove_bridge foxglove_bridge_launch.xml
+```
+
+The bridge listens on port `8765` by default. Open Foxglove on Windows, create a Foxglove WebSocket connection to `ws://localhost:8765`, and connect. The ROS nodes and bridge must use the same ROS domain; leave `ROS_DOMAIN_ID` unset in both terminals unless your setup explicitly uses one. Foxglove's [ROS 2 guide](https://docs.foxglove.dev/docs/getting-started/frameworks/ros2) describes the live bridge and connection workflow.
+
+Create a layout with these panels:
+
+| Panel | Topic/frame | What it shows |
+| --- | --- | --- |
+| Image | `/camera/camera/color/image_rect` | Rectified camera view. |
+| 3D | Fixed frame `camera_color_optical_frame`; TF display enabled | Camera axes and detected tag TF (for example `tag36h11:0`). |
+| Raw Messages | `/apriltag/detections` | IDs, corners, decision margins, and detection message timestamps. |
+| Diagnostics (optional) | `/tf` and `/tf_static` | Transform messages and frame relationships. |
+
+Use the actual `frame_id` from the image header if it differs. In the 3D panel, enable the TF display and select the detected tag frame. The detector publishes camera-relative TF only while detections are made; if no tag is visible, the image and detection topic can still work while no tag frame appears. The 3D panel shows TF frames/axes, not a photorealistic tag face; an imported CAD/mesh model is a separate visual layer and is not required to inspect measured position or orientation.
+
+The detector's camera-relative pose contains translation in meters. Its translation magnitude gives camera-to-tag distance; use the pose in the camera optical frame (x right, y down, z forward) and compare with a tape measure. The configured physical tag size and camera intrinsics affect that estimate. For a general relative pose between any two known frames, TF composes their transforms; this stage does not require a surveyed world frame. To express the observation in `base_link`, the robot-to-camera transform must first be measured and published. To obtain field localization, also provide each tag's surveyed pose in `map` and solve for the robot pose. Foxglove visualizes those values; the robot's localization node will perform the runtime calculation.
+
+If Foxglove cannot connect, confirm the bridge process is running and listening on port 8765, Foxglove uses `ws://localhost:8765`, and both ROS terminals share the same domain. WSL localhost forwarding normally makes the local bridge reachable from Windows; if this machine's WSL networking does not forward it, connect to the WSL IP or configure an explicit port forward. Do not expose the bridge to an untrusted network; keep it local for this MVP.
+
 ## Troubleshooting observed during bring-up
 
 ### ROS shared-library import failure
@@ -212,7 +238,7 @@ Restart the detector afterward so the rectifier re-evaluates publisher QoS. Runt
 
 The separate RealSense `clock fit re-based` warning concerns timestamp mapping. It is not fixed by changing QoS. Verify monotonic timestamps and timing stability before treating this MVP as a localization-quality sensor.
 
-## 5. Share a ROS bag with teammates
+## 6. Share a ROS bag with teammates
 
 Record the raw image and its synchronized calibration in a separate terminal:
 
@@ -273,7 +299,7 @@ Environment: Windows host, Ubuntu **22.04.5 LTS** in WSL 2, x86_64, kernel `6.18
 | ROS environment | Re-sourcing Humble after changing shells resolved the shared-library import issue. Each terminal needs its own sourced environment. |
 | RGB capture | Driver logs showed RGB8, 640x480, requested 30 FPS, and `RealSense Node Is Up!`. Topic monitoring reported approximately 14.6–15.2 Hz during the observed interval; sustained 30 FPS was not demonstrated. |
 | Calibration/QoS | CameraInfo initially failed with `DURABILITY_QOS_POLICY`. Setting both color and calibration publishers to `SENSOR_DATA` resolved the observed mismatch. These settings are now in the camera YAML. |
-| Processing output | A directly inspected `/apriltag/detections` message had an acquisition timestamp, `camera_color_optical_frame`, and `detections: []`. The operator subsequently reported valid stream data. An empty array proves processing, but does not identify a tag. No nonempty detection sample or measured pose has been retained in this record. |
+| Processing output | A directly inspected `/apriltag/detections` message had an acquisition timestamp, `camera_color_optical_frame`, and `detections: []`. Separately, the team reports that a live test a few weeks later returned the correct tag ID. The test ID and a saved nonempty message/image were not provided for this record. Correct ID detection is demonstrated by operator report; pose accuracy against a measured distance is not yet documented. |
 | Timing | RealSense emitted `clock fit re-based` warnings; topic monitoring also showed a negative interval and jitter. Timestamp monotonicity, latency, and stability remain unqualified. |
 
 The installed versions below come from the operator's successful package check. They are a historical inventory, not a dependency lock or a statement that newer versions have been tested.
@@ -291,9 +317,9 @@ The installed versions below come from the operator's successful package check. 
 
 Earlier development checks covered launch Python syntax, package XML, relative documentation links, Bash syntax, and launch argument discovery under Humble. The installer correctly reported missing packages before installation and rejected Ubuntu 26.04. These checks complement the live result; earlier synthetic OpenCV tests are not evidence for this ROS detector.
 
-### Next development milestone: a reproducible tag observation
+### Next development milestone: document and visualize a reproducible pose
 
-Restart using the repository's configured launch to verify that the saved camera/QoS settings reproduce the working session without runtime parameter changes. Show a measured tag, retain a **nonempty** detection containing its expected ID, and check the corresponding camera-to-tag TF against a measured distance. Then record and replay a short bag using section 5. Replay and a clean restart have not been documented as completed here.
+The team has already observed the expected tag ID from the live stack. On the next camera session, capture that successful result as a nonempty `/apriltag/detections` message and image, then compare the camera-to-tag TF distance with a tape measurement. Connect Foxglove through the bridge instructions above to view the image, detection data, and TF axes. Restart with the repository's configured launch to check that the saved camera/QoS settings reproduce the session without runtime parameter changes. Then record and replay a short bag using section 6. The successful ID test, Foxglove visualization of a detection, replay, and distance accuracy have not yet been saved as reproducible evidence here.
 
 With that recording, save the Git commit, package inventory, camera firmware, launch arguments, tag family/ID/measured size, sample detection and TF timestamps, measured versus estimated distance, and test lighting/range. The `0.10` tag size in commands is an example, not a recorded measurement from this session. `output/` is ignored: explicitly share evidence with the team or place a reviewed text report in version control; do not assume local recordings are included in the commit.
 
