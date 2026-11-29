@@ -58,7 +58,7 @@ If you prefer a native install on Ubuntu 22.04 (no Docker), the old manual flow 
 
 ### Install ROS 2 Humble
 
-Follow: <https://docs.ros.org/en/humble/Installation/Ubuntu-Install-Debians.html>
+Follow: <https://docs.ros.org/en/humble/Installation/Ubuntu-Install-Debs.html>
 
 ### Repo setup
 
@@ -111,7 +111,7 @@ sudo usermod -a -G dialout $USER
 On a fresh Jetson the `ghost` shortcut isn't installed yet, so call the script by its path. From `~/VEXU_GHOST`:
 
 ```sh
-./scripts/ghost set-robot-name pinky   # name this robot (writes /etc/ghost/robot_name)
+./scripts/ghost set-robot-name clyde   # name this robot (writes /etc/ghost/robot_name)
 ./scripts/ghost configure-os           # one-time OS setup; also runs install and creates the `ghost` symlink
 ```
 
