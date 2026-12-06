@@ -352,6 +352,29 @@ ament_add_gtest(test_trajectory test/control/test_trajectory.cpp)
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/test/include>
   $<INSTALL_INTERFACE:include>)
 
+set(TANK_MODEL_TEST_FILES
+  test_tank_model
+  test_tank_tree
+  bt_nodes/test_bt_command_nodes
+  bt_nodes/test_bt_control_nodes
+  control/test_tank_pid_controller
+)
+
+foreach(TEST_PATH ${TANK_MODEL_TEST_FILES})
+  get_filename_component(TEST ${TEST_PATH} NAME)
+  ament_add_gtest(${TEST} test/${TEST_PATH}.cpp)
+  ament_target_dependencies(${TEST} ${DEPENDENCIES})
+  target_link_libraries(${TEST}
+    tank_model
+    tank_tree
+    gtest_main
+  )
+  target_include_directories(${TEST} PUBLIC
+  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/test/include>
+  $<INSTALL_INTERFACE:include>)
+endforeach()
+
 add_executable(test_path_generators test/control/test_path_generators.cpp)
 ament_target_dependencies(test_path_generators
   ${DEPENDENCIES}
