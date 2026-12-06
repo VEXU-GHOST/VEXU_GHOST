@@ -20,6 +20,7 @@
 
 #include "eigen3/Eigen/Geometry"
 #include "ghost_localization/ekf_pf_node.hpp"
+#include "ghost_localization/localization_util.hpp"
 #include "ghost_util/angle_util.hpp"
 #include "tf2/time.h"
 #include "math/line2d.h"
@@ -235,7 +236,7 @@ void EkfPfNode::LoadLidarTransform()
     config_params.laser_offset_x = tf.transform.translation.x;
     config_params.laser_offset_y = tf.transform.translation.y;
     config_params.laser_angle_offset =
-      2.0 * std::atan2(tf.transform.rotation.z, tf.transform.rotation.w);
+      yawFromPlanarQuaternion(tf.transform.rotation.z, tf.transform.rotation.w);
     RCLCPP_INFO(
       this->get_logger(),
       "Lidar offset from TF %s->%s: x=%.4f y=%.4f yaw=%.4f",
@@ -289,8 +290,8 @@ void EkfPfNode::InitialPoseCallback(
   try {
     // Set new initial pose
     const Vector2f init_loc(msg->pose.pose.position.x, msg->pose.pose.position.y);
-    const float init_angle = 2.0 *
-      atan2(msg->pose.pose.orientation.z, msg->pose.pose.orientation.w);
+    const float init_angle =
+      yawFromPlanarQuaternion(msg->pose.pose.orientation.z, msg->pose.pose.orientation.w);
 
     RCLCPP_INFO(
       this->get_logger(),
@@ -324,7 +325,7 @@ void EkfPfNode::EkfCallback(const nav_msgs::msg::Odometry::SharedPtr msg)
   odom_loc_ = Eigen::Vector2f(
     last_filtered_odom_msg_.pose.pose.position.x,
     last_filtered_odom_msg_.pose.pose.position.y);
-  odom_angle_ = 2.0 * atan2(
+  odom_angle_ = yawFromPlanarQuaternion(
     last_filtered_odom_msg_.pose.pose.orientation.z,
     last_filtered_odom_msg_.pose.pose.orientation.w);
 
@@ -429,8 +430,10 @@ void EkfPfNode::PublishWorldTransform()
   world_to_base_tf.transform.translation.z = 0.0;
   world_to_base_tf.transform.rotation.x = 0.0;
   world_to_base_tf.transform.rotation.y = 0.0;
-  world_to_base_tf.transform.rotation.z = sin(robot_angle * 0.5);
-  world_to_base_tf.transform.rotation.w = cos(robot_angle * 0.5);
+  yawToPlanarQuaternion(
+    robot_angle,
+    world_to_base_tf.transform.rotation.z,
+    world_to_base_tf.transform.rotation.w);
 
   tf_msg.transforms.push_back(world_to_base_tf);
   world_tf_pub_->publish(tf_msg);
@@ -464,8 +467,7 @@ void EkfPfNode::DrawParticles(geometry_msgs::msg::PoseArray & cloud_msg)
     auto pose_msg = geometry_msgs::msg::Pose{};
     pose_msg.position.x = p.loc.x();
     pose_msg.position.y = p.loc.y();
-    pose_msg.orientation.w = cos(p.angle * 0.5);
-    pose_msg.orientation.z = sin(p.angle * 0.5);
+    yawToPlanarQuaternion(p.angle, pose_msg.orientation.z, pose_msg.orientation.w);
     cloud_msg.poses.push_back(pose_msg);
   }
 }
@@ -502,9 +504,10 @@ void EkfPfNode::DrawPredictedScan(visualization_msgs::msg::MarkerArray & viz_msg
   predicted_scan_msg.scale.y = 0.04;
 
   for (std::size_t i = 0; i < predicted_scan.size(); i++) {
-    int laser_index = i * config_params.resize_factor;
-    if (!config_params.use_skip_range || (laser_index < config_params.skip_index_min) ||
-      (laser_index > config_params.skip_index_max) )
+    int laser_index = predictedRayLaserIndex(i, config_params.resize_factor);
+    if (isLaserIndexKept(
+        laser_index, config_params.use_skip_range,
+        config_params.skip_index_min, config_params.skip_index_max))
     {
       // Transform particle to map
       auto point_msg = geometry_msgs::msg::Point{};
@@ -526,11 +529,11 @@ void EkfPfNode::DrawPredictedScan(visualization_msgs::msg::MarkerArray & viz_msg
   true_scan_msg.scale.x = 0.02;
   true_scan_msg.scale.y = 0.02;
 
-  auto rot_bl_to_world = Eigen::Rotation2D<float>(robot_angle).toRotationMatrix();
   for (std::size_t i = 0; i < last_laser_msg_->ranges.size(); i++) {
-    int laser_index = ((int) (i / config_params.resize_factor)) * config_params.resize_factor;
-    if (!config_params.use_skip_range || (laser_index < config_params.skip_index_min) ||
-      (laser_index > config_params.skip_index_max) )
+    int laser_index = observedRayLaserIndex(i, config_params.resize_factor);
+    if (isLaserIndexKept(
+        laser_index, config_params.use_skip_range,
+        config_params.skip_index_min, config_params.skip_index_max))
     {
       // Transform particle to map
       float range = last_laser_msg_->ranges[i];
@@ -538,11 +541,9 @@ void EkfPfNode::DrawPredictedScan(visualization_msgs::msg::MarkerArray & viz_msg
         float angle = last_laser_msg_->angle_min + i * last_laser_msg_->angle_increment +
           config_params.laser_angle_offset + robot_angle;
 
-        Eigen::Vector2f p =
-          Eigen::Vector2f(
-          range * cos(angle),
-          range * sin(angle)) + robot_loc + rot_bl_to_world * Eigen::Vector2f(
-          config_params.laser_offset_x, config_params.laser_offset_y);
+        Eigen::Vector2f p = laserPointToWorld(
+          range, angle, robot_loc, robot_angle,
+          Eigen::Vector2f(config_params.laser_offset_x, config_params.laser_offset_y));
         auto point_msg = geometry_msgs::msg::Point{};
         point_msg.x = p.x();
         point_msg.y = p.y();
@@ -554,11 +555,3 @@ void EkfPfNode::DrawPredictedScan(visualization_msgs::msg::MarkerArray & viz_msg
 }
 
 } // namespace ghost_localization
-
-int main(int argc, char * argv[])
-{
-  rclcpp::init(argc, argv);
-  rclcpp::spin(std::make_shared<ghost_localization::EkfPfNode>());
-  rclcpp::shutdown();
-  return 0;
-}

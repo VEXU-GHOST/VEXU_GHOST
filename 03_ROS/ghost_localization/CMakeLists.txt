@@ -28,7 +28,8 @@ include_directories(include)
 add_executable(covariance_2d_publisher src/covariance_2d_publisher.cpp)
 ament_target_dependencies(covariance_2d_publisher
   nav_msgs
-  rclcpp)
+  rclcpp
+  Eigen3)
 target_include_directories(covariance_2d_publisher
   PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
@@ -40,10 +41,10 @@ install(TARGETS
 ###############################
 ###### Ghost EKF-PF Node ######
 ###############################
-add_executable(ekf_pf_node
+add_library(ekf_pf_node_lib STATIC
   src/ekf_pf_node.cpp
 )
-ament_target_dependencies(ekf_pf_node
+ament_target_dependencies(ekf_pf_node_lib
   rclcpp
   tf2_msgs
   tf2_ros
@@ -55,16 +56,21 @@ ament_target_dependencies(ekf_pf_node
   ghost_util
   Eigen3
 )
-target_link_libraries(ekf_pf_node
+target_link_libraries(ekf_pf_node_lib
   ghost_estimation::amrl_shared_lib
   ghost_estimation::vector_map
   ghost_estimation::particle_filter
   yaml-cpp
 )
-target_include_directories(ekf_pf_node
+target_include_directories(ekf_pf_node_lib
   PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
   $<INSTALL_INTERFACE:include>)
+
+add_executable(ekf_pf_node
+  src/ekf_pf_node_main.cpp
+)
+target_link_libraries(ekf_pf_node ekf_pf_node_lib)
 install(TARGETS
 ekf_pf_node
   DESTINATION lib/${PROJECT_NAME})
@@ -116,5 +122,33 @@ install(DIRECTORY
   DESTINATION share/${PROJECT_NAME})
 
 ament_export_include_directories(include)
+
+#################
+#### Testing ####
+#################
+ament_add_gtest(test_localization_util test/test_localization_util.cpp)
+ament_target_dependencies(test_localization_util nav_msgs Eigen3)
+target_link_libraries(test_localization_util gtest_main)
+
+ament_add_gtest(test_covariance_2d_publisher test/test_covariance_2d_publisher.cpp)
+ament_target_dependencies(test_covariance_2d_publisher nav_msgs rclcpp Eigen3)
+target_link_libraries(test_covariance_2d_publisher gtest_main)
+
+ament_add_gtest(test_ekf_pf_node test/test_ekf_pf_node.cpp)
+ament_target_dependencies(test_ekf_pf_node
+  rclcpp
+  tf2_ros
+  tf2_msgs
+  geometry_msgs
+  sensor_msgs
+  visualization_msgs
+  nav_msgs
+  ghost_estimation
+  ghost_util
+  Eigen3
+)
+target_link_libraries(test_ekf_pf_node gtest_main ekf_pf_node_lib)
+target_compile_definitions(test_ekf_pf_node PRIVATE
+  GHOST_LOCALIZATION_MAPS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/maps")
 
 ament_package()
