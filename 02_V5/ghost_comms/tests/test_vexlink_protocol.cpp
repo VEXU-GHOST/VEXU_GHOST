@@ -2,6 +2,7 @@
 
 #include <cassert>
 #include <cstdint>
+#include <cstring>
 
 int main()
 {
@@ -59,6 +60,36 @@ int main()
   }
   assert(parsed);
   assert(received == original);
+
+  const vexlink::Payload reserved{0x70, 0x52, 0x61, 0x7D, 0xAA, 0xBB, 0x70};
+  const std::uint8_t escaped_expected[]{
+    0xAA, 0xBB, 0x11, 0x07, 0x7D, 0x50, 0x52, 0x61, 0x7D, 0x5D, 0xAA, 0xBB, 0x7D, 0x50
+  };
+  std::uint8_t escaped[vexlink::HOST_MAX_PACKET_SIZE]{};
+  const auto escaped_size = vexlink::encode_serial_payload(
+    escaped, sizeof(escaped), vexlink::MsgType::HOST_TO_RADIO, reserved);
+  assert(escaped_size == sizeof(escaped_expected));
+  assert(std::memcmp(escaped, escaped_expected, escaped_size) == 0);
+  assert(vexlink::encode_serial_payload(
+      escaped, sizeof(serial_packet), vexlink::MsgType::HOST_TO_RADIO, reserved) == 0);
+
+  for (std::size_t i = 0; i + 1 < escaped_size; ++i) {
+    assert(!parser.feed(escaped[i], received));
+  }
+  assert(parser.feed(escaped[escaped_size - 1], received));
+  assert(received == reserved);
+  assert(parser.takeRejectedFrames() == 0);
+
+  for (std::size_t i = 0; i < vexlink::SERIAL_HEADER_SIZE; ++i) {
+    assert(!parser.feed(escaped[i], received));
+  }
+  assert(!parser.feed(vexlink::HOST_ESCAPE, received));
+  for (std::size_t i = 0; i + 1 < sizeof(serial_packet); ++i) {
+    assert(!parser.feed(serial_packet[i], received));
+  }
+  assert(parser.feed(serial_packet[sizeof(serial_packet) - 1], received));
+  assert(received == original);
+  assert(parser.takeRejectedFrames() == 1);
 
   vexlink::PayloadQueue queue;
   for (std::size_t i = 0; i < vexlink::HOST_PAYLOAD_QUEUE_CAPACITY; ++i) {

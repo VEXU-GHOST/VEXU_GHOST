@@ -39,6 +39,10 @@ constexpr std::uint8_t SERIAL_SYNC_0 = 0xAA;
 constexpr std::uint8_t SERIAL_SYNC_1 = 0xBB;
 constexpr std::uint8_t SERIAL_HEADER_SIZE = 4;
 constexpr std::size_t SERIAL_PAYLOAD_PACKET_SIZE = SERIAL_HEADER_SIZE + PAYLOAD_SIZE;
+constexpr std::size_t HOST_MAX_PACKET_SIZE = SERIAL_HEADER_SIZE + 2 * PAYLOAD_SIZE;
+constexpr std::uint8_t HOST_ESCAPE = 0x7D;
+constexpr std::uint8_t HOST_ESCAPE_MASK = 0x20;
+constexpr std::uint8_t PROS_SERIAL_COMMAND_PREFIX = 0x70;
 constexpr std::size_t SERIAL_MAX_PACKET_SIZE =
   SERIAL_HEADER_SIZE + sizeof(ImuMsg);
 constexpr std::size_t HOST_PAYLOAD_QUEUE_CAPACITY = 8;
@@ -104,11 +108,29 @@ inline std::size_t encode_serial(
 inline std::size_t encode_serial_payload(
   std::uint8_t * buffer, std::size_t buffer_size, MsgType type, const Payload & payload)
 {
-  if (type != MsgType::HOST_TO_RADIO && type != MsgType::RADIO_TO_HOST) {
+  if (type == MsgType::RADIO_TO_HOST) {
+    return encode_serial_bytes(buffer, buffer_size, type, payload.data(), payload.size());
+  }
+  if (type != MsgType::HOST_TO_RADIO) {
     return 0;
   }
-  return encode_serial_bytes(
-    buffer, buffer_size, type, payload.data(), payload.size());
+
+  std::array<std::uint8_t, 2 * PAYLOAD_SIZE> escaped{};
+  std::size_t escaped_size = 0;
+  for (std::uint8_t byte : payload) {
+    if (byte == HOST_ESCAPE || byte == PROS_SERIAL_COMMAND_PREFIX) {
+      escaped[escaped_size++] = HOST_ESCAPE;
+      byte ^= HOST_ESCAPE_MASK;
+    }
+    escaped[escaped_size++] = byte;
+  }
+
+  const std::size_t packet_size = encode_serial_bytes(
+    buffer, buffer_size, type, escaped.data(), escaped_size);
+  if (packet_size != 0) {
+    buffer[3] = PAYLOAD_SIZE;
+  }
+  return packet_size;
 }
 
 class HostSerialParser
@@ -129,6 +151,20 @@ public:
       } else if (byte != SERIAL_SYNC_0) {
         buffered_ = 0;
       }
+      return false;
+    }
+
+    if (escape_pending_) {
+      escape_pending_ = false;
+      const std::uint8_t decoded = byte ^ HOST_ESCAPE_MASK;
+      if (decoded != HOST_ESCAPE && decoded != PROS_SERIAL_COMMAND_PREFIX) {
+        ++rejected_frames_;
+        resetFrom(byte);
+        return false;
+      }
+      byte = decoded;
+    } else if (buffered_ >= SERIAL_HEADER_SIZE && byte == HOST_ESCAPE) {
+      escape_pending_ = true;
       return false;
     }
 
@@ -169,6 +205,7 @@ private:
 
   std::array<std::uint8_t, SERIAL_PAYLOAD_PACKET_SIZE> buffer_{};
   std::size_t buffered_ = 0;
+  bool escape_pending_ = false;
   std::uint32_t rejected_frames_ = 0;
 };
 

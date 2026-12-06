@@ -4,10 +4,14 @@
 
 #include <algorithm>
 #include <cstdio>
-#include <unistd.h>
 
 #include "pros/apix.h"
 #include "pros/link.hpp"
+
+// The PROS 4.2.2 USB serial driver does not support DEVCTL_FIONREAD.
+// Poll its input buffer directly so an idle host cannot block the radio loop.
+extern "C" std::int32_t inp_buffer_available();
+extern "C" std::int32_t inp_buffer_read(std::uint32_t timeout);
 
 namespace vexlink::pros_transport
 {
@@ -19,10 +23,8 @@ constexpr std::size_t SERIAL_READ_CHUNK_SIZE = 64;
 
 struct HostReadResult
 {
-  std::uint32_t frames_enqueued = 0;
   std::uint32_t frames_dropped = 0;
   std::uint32_t frames_rejected = 0;
-  bool io_error = false;
 };
 
 enum class RadioReceiveResult
@@ -43,36 +45,19 @@ inline bool intervalElapsed(
   return true;
 }
 
-inline HostReadResult readHostSerial(
-  int input_fd, HostSerialParser & parser, PayloadQueue & queue)
+inline HostReadResult readHostSerial(HostSerialParser & parser, PayloadQueue & queue)
 {
   HostReadResult result;
-  const std::int32_t available = pros::c::fdctl(input_fd, DEVCTL_FIONREAD, nullptr);
-  if (available == PROS_ERR || available < 0) {
-    result.io_error = true;
-    return result;
-  }
-  if (available == 0) {
-    return result;
-  }
-
-  std::uint8_t read_buffer[SERIAL_READ_CHUNK_SIZE];
-  const std::size_t read_size = std::min<std::size_t>(
-    static_cast<std::size_t>(available), sizeof(read_buffer));
-  const ssize_t bytes_read = read(input_fd, read_buffer, read_size);
-  if (bytes_read < 0) {
-    result.io_error = true;
-    return result;
-  }
-
+  const std::size_t read_size = std::min(
+    static_cast<std::size_t>(inp_buffer_available()), SERIAL_READ_CHUNK_SIZE);
   Payload payload{};
-  for (ssize_t i = 0; i < bytes_read; ++i) {
-    if (parser.feed(read_buffer[i], payload)) {
-      if (queue.push(payload)) {
-        ++result.frames_enqueued;
-      } else {
-        ++result.frames_dropped;
-      }
+  for (std::size_t i = 0; i < read_size; ++i) {
+    const std::int32_t byte = inp_buffer_read(0);
+    if (byte < 0) {
+      break;
+    }
+    if (parser.feed(static_cast<std::uint8_t>(byte), payload) && !queue.push(payload)) {
+      ++result.frames_dropped;
     }
   }
   result.frames_rejected = parser.takeRejectedFrames();

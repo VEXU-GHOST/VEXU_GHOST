@@ -11,6 +11,9 @@ HOST_TO_RADIO = 0x11
 RADIO_TO_HOST = 0x12
 IMU_DATA = 0x03
 PAYLOAD_SIZE = 7
+HOST_ESCAPE = 0x7D
+HOST_ESCAPE_MASK = 0x20
+PROS_SERIAL_COMMAND_PREFIX = 0x70
 MAX_PAYLOAD_SIZE = 64
 MAX_PENDING = 128
 PENDING_TIMEOUT_S = 5.0
@@ -52,13 +55,24 @@ class SerialFrameParser:
 def encode_host_frame(payload):
     if len(payload) != PAYLOAD_SIZE:
         raise ValueError(f"Payload must contain exactly {PAYLOAD_SIZE} bytes")
-    return SYNC + bytes((HOST_TO_RADIO, PAYLOAD_SIZE)) + payload
+    encoded = bytearray(SYNC + bytes((HOST_TO_RADIO, PAYLOAD_SIZE)))
+    for byte in payload:
+        if byte in (HOST_ESCAPE, PROS_SERIAL_COMMAND_PREFIX):
+            encoded.append(HOST_ESCAPE)
+            byte ^= HOST_ESCAPE_MASK
+        encoded.append(byte)
+    return bytes(encoded)
 
 
 def run_self_tests():
     payload = bytes((0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0xFF))
     encoded = encode_host_frame(payload)
     assert encoded == SYNC + b"\x11\x07" + payload
+
+    reserved_payload = bytes.fromhex("70 52 61 7d aa bb 70")
+    assert encode_host_frame(reserved_payload) == bytes.fromhex(
+        "aa bb 11 07 7d 50 52 61 7d 5d aa bb 7d 50"
+    )
 
     parser = SerialFrameParser()
     assert parser.feed(b"noise\xAA") == []
