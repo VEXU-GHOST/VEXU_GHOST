@@ -184,6 +184,33 @@ foreach(TEST ${DEVICE_TESTS})
   )
 endforeach()
 
+# Path Planner Tests
+ament_add_gtest(test_boomerang test/test_boomerang.cpp)
+ament_target_dependencies(test_boomerang ${DEPENDENCIES})
+target_link_libraries(test_boomerang
+  gtest_main
+  boomerang
+)
+
+ament_add_gtest(test_bezier_curve test/test_bezier_curve.cpp)
+ament_target_dependencies(test_bezier_curve ${DEPENDENCIES})
+target_link_libraries(test_bezier_curve
+  gtest_main
+  bezier_curve
+)
+
+# Casadi Collocation Model Tests (library is not built, so compile its source into the test)
+ament_add_gtest(test_casadi_collocation_model
+  test/test_casadi_collocation_model.cpp
+  src/models/casadi_collocation_model.cpp
+)
+ament_target_dependencies(test_casadi_collocation_model ${DEPENDENCIES})
+target_link_libraries(test_casadi_collocation_model
+  gtest_main
+  casadi
+  yaml-cpp
+)
+
 ###############
 ### Install ###
 ###############
