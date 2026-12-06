@@ -53,11 +53,3 @@ void BallColorClassifier::callback(const ColorSensorState::SharedPtr msg)
 }
 
 }  // namespace ghost_sensing
-
-int main(int argc, char ** argv)
-{
-  rclcpp::init(argc, argv);
-  rclcpp::spin(std::make_shared<ghost_sensing::BallColorClassifier>());
-  rclcpp::shutdown();
-  return 0;
-}
