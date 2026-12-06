@@ -45,7 +45,7 @@ jobs:
             echo "Draft PR: skipping builds until it is marked ready for review."
             echo "run=false" >> "$GITHUB_OUTPUT"; exit 0
           fi
-          code=$(git diff --name-only "$BASE_SHA" HEAD | grep -Ev '(\.md$|^docs/|^LICENSE|^\.github/ISSUE_TEMPLATE/)' || true)
+          code=$(git diff --name-only --no-renames "$BASE_SHA" HEAD | grep -Ev '(\.md$|^docs/|^LICENSE|^\.github/ISSUE_TEMPLATE/)' || true)
           if [ -z "$code" ]; then
             echo "Only docs changed: skipping builds."
             echo "run=false" >> "$GITHUB_OUTPUT"
