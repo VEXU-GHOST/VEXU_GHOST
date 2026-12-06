@@ -154,6 +154,35 @@ install(PROGRAMS
   DESTINATION lib/${PROJECT_NAME}
 )
 
+###############
+### Testing ###
+###############
+find_package(ament_cmake_gtest REQUIRED)
+
+ament_add_gtest(test_first_order_low_pass_filter test/test_first_order_low_pass_filter.cpp)
+target_link_libraries(test_first_order_low_pass_filter
+  first_order_low_pass_filter
+  gtest
+)
+
+ament_add_gtest(test_second_order_low_pass_filter test/test_second_order_low_pass_filter.cpp)
+target_link_libraries(test_second_order_low_pass_filter
+  second_order_low_pass_filter
+  gtest
+)
+
+ament_add_gtest(test_vector_map test/test_vector_map.cpp)
+target_link_libraries(test_vector_map
+  vector_map
+  gtest
+)
+
+ament_add_gtest(test_particle_filter test/test_particle_filter.cpp)
+target_link_libraries(test_particle_filter
+  particle_filter
+  gtest
+)
+
 #################
 #### Install ####
 #################
