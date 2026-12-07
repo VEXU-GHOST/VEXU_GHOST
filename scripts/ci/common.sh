@@ -20,6 +20,9 @@ CI_SKIP_PACKAGES=(
     plotjuggler
     plotjuggler_ros
     librealsense2
+    # Firmware SDKs: built by scripts/build/sensor_host.sh, not colcon.
+    pico_sdk
+    picotool
 )
 
 # Packages built but not tested in CI (ghost_sim needs a running Gazebo).
