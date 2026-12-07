@@ -92,7 +92,7 @@ TEST_F(BezierCurveTestFixture, DISABLED_testSamplesClosedUnitInterval) {
   EXPECT_EQ(points.size(), static_cast<size_t>(NUM_SEGMENTS + 1));
 }
 
-// Bug: see above; the final point stops short of the goal (about 0.056 short of a 10 unit goal).
+// Bug: see above; the final point stops short of the goal (about 0.083 short of a 10 unit goal).
 TEST_F(BezierCurveTestFixture, DISABLED_testFinalPointReachesGoal) {
   struct Case
   {
