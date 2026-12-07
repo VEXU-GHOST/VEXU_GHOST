@@ -28,6 +28,7 @@ services:
     # For native arm64 builds (e.g. NVIDIA Jetson Orin Nano), override in .env:
     #   VEXU_PLATFORM=linux/arm64
     #   VEXU_BASE_IMAGE=ros:humble-ros-base-jammy
+    #   VEXU_DISPLAY=:0   # novnc is amd64-only; start with `docker compose up -d vexu`
     platform: ${VEXU_PLATFORM:-linux/amd64}
     build:
       context: .
@@ -78,9 +79,9 @@ services:
       # WAYLAND_DISPLAY: "${WAYLAND_DISPLAY:-}"
       XDG_RUNTIME_DIR: /tmp
       QT_QPA_PLATFORM: "xcb"
-      # X11 display: forwards the host DISPLAY (usually :0 on Linux = XWayland). Falls
-      # back to the bundled noVNC service on macOS/Windows where there's no host DISPLAY.
-      DISPLAY: "novnc:0.0"
+      # X11 display: defaults to the bundled noVNC service (macOS/Windows). Set
+      # VEXU_DISPLAY=:0 in .env on Linux/arm64 hosts using native X11 (`up -d vexu`).
+      DISPLAY: "${VEXU_DISPLAY:-novnc:0.0}"
       # DISPLAY: ":0"
       # DISPLAY: "${DISPLAY:-novnc:0.0}"
       # noVNC's Xvfb has no GLX extension, so Ogre (RViz's renderer) can't do server-side
