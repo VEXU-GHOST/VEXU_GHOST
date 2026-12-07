@@ -1,8 +1,8 @@
 name: CI
 
 on:
+  # Every PR, so PRs stacked on other branches are checked too.
   pull_request:
-    branches: [develop, master, onboarding]
     types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [develop, master, onboarding]
