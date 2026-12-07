@@ -108,6 +108,12 @@ install(
 #################
 #### Testing ####
 #################
+ament_add_gtest(test_smoke test/test_smoke.cpp)
+target_link_libraries(test_smoke
+  gtest
+  angle_util
+)
+
 ament_add_gtest(test_angle_util test/test_angle_util.cpp)
 target_link_libraries(test_angle_util
   gtest
