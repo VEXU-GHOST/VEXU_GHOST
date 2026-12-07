@@ -342,15 +342,47 @@ foreach(TEST ${TEST_FILES})
   $<INSTALL_INTERFACE:include>)
 endforeach()
 
-ament_add_gtest(test_trajectory test/control/test_trajectory.cpp)
-  ament_target_dependencies(test_trajectory ${DEPENDENCIES})
-  target_link_libraries(test_trajectory
+set(TRAJECTORY_TEST_FILES
+  test_trajectory
+  test_bezier_curves
+)
+
+foreach(TEST ${TRAJECTORY_TEST_FILES})
+  ament_add_gtest(${TEST} test/control/${TEST}.cpp)
+  ament_target_dependencies(${TEST} ${DEPENDENCIES})
+  target_link_libraries(${TEST}
     gtest_main
   )
-  target_include_directories(test_trajectory PUBLIC
+  target_include_directories(${TEST} PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/test/include>
   $<INSTALL_INTERFACE:include>)
+endforeach()
+
+set(TANK_MODEL_TEST_FILES
+  test_tank_model
+  test_tank_tree
+  bt_nodes/test_bt_command_nodes
+  bt_nodes/test_bt_control_nodes
+  bt_nodes/test_bt_motion_nodes
+  bt_nodes/test_bt_path_nodes
+  control/test_tank_pid_controller
+)
+
+foreach(TEST_PATH ${TANK_MODEL_TEST_FILES})
+  get_filename_component(TEST ${TEST_PATH} NAME)
+  ament_add_gtest(${TEST} test/${TEST_PATH}.cpp)
+  ament_target_dependencies(${TEST} ${DEPENDENCIES})
+  target_link_libraries(${TEST}
+    tank_model
+    tank_tree
+    gtest_main
+  )
+  target_include_directories(${TEST} PUBLIC
+  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/test/include>
+  $<INSTALL_INTERFACE:include>)
+endforeach()
 
 add_executable(test_path_generators test/control/test_path_generators.cpp)
 ament_target_dependencies(test_path_generators
