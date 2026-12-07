@@ -16,7 +16,8 @@ if ! git rev-parse --verify -q "$BASE" >/dev/null; then
     exit 0
 fi
 
-mapfile -t changed < <(git diff --name-only --diff-filter=ACMR "$(git merge-base "$BASE" HEAD)" HEAD -- \
+# --no-renames + deletions so packages that only lose files are still linted.
+mapfile -t changed < <(git diff --name-only --no-renames "$(git merge-base "$BASE" HEAD)" HEAD -- \
     ':!09_External' ':!**/src/shared/**' ':!02_V5/ghost_pros/include/display/**' \
     ':!02_V5/ghost_pros/include/pros/**' ':!02_V5/ghost_pros/include/okapi/**')
 
@@ -52,6 +53,7 @@ for p in "${pkgs[@]}"; do
 done
 
 colcon_issues=0
+colcon_failed=0
 {
     echo "#### colcon lint (${#lint_pkgs[@]} changed packages)"
     if [ ${#lint_pkgs[@]} -gt 0 ]; then
@@ -62,6 +64,7 @@ colcon_issues=0
             echo "$out" | grep 'colcon ERROR' | head -5
             echo '```'
             out=""
+            colcon_failed=1
         fi
         if [ -n "$out" ]; then
             colcon_issues=$(echo "$out" | grep -c '^\[')
@@ -70,12 +73,14 @@ colcon_issues=0
             echo '```'
         fi
     fi
-    [ "$colcon_issues" -eq 0 ] && echo "No colcon lint findings."
+    [ "$colcon_issues" -eq 0 ] && [ $colcon_failed -eq 0 ] && echo "No colcon lint findings."
 } >> "$report"
 
 cat "$report"
 total=$((uncrustify_issues + colcon_issues))
-if [ $total -eq 0 ]; then
+if [ $colcon_failed -ne 0 ]; then
+    write_status lint warn "colcon lint could not run; $uncrustify_issues files need formatting"
+elif [ $total -eq 0 ]; then
     write_status lint pass
 else
     write_status lint warn "$uncrustify_issues files need formatting, $colcon_issues colcon lint findings"
