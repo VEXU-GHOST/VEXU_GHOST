@@ -20,13 +20,17 @@ jobs:
     runs-on: ubuntu-22.04
     timeout-minutes: 5
     steps:
-      - uses: actions/download-artifact@v4
+      # Draft and docs-only PRs skip the report job, so there may be no artifact.
+      - id: download
+        continue-on-error: true
+        uses: actions/download-artifact@v4
         with:
           name: ci-report
           path: report
           run-id: ${{ github.event.workflow_run.id }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
-      - uses: actions/github-script@v7
+      - if: steps.download.outcome == 'success'
+        uses: actions/github-script@v7
         with:
           script: |
             const fs = require('fs');
