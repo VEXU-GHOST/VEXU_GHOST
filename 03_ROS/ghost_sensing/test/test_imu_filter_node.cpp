@@ -3,6 +3,7 @@
 
 #include <chrono>
 #include <cmath>
+#include <cstring>
 #include <memory>
 #include <random>
 #include <string>
@@ -142,6 +143,28 @@ Eigen::Matrix3d flatToMatrix(const std::vector<double> & v)
   return m;
 }
 
+// Hands out storage pre-filled with a non-zero byte pattern, so members the constructor leaves
+// uninitialised read back as non-zero garbage instead of whatever the heap happened to hold.
+template<typename T>
+struct PoisonedAllocator
+{
+  using value_type = T;
+  PoisonedAllocator() = default;
+  template<typename U>
+  PoisonedAllocator(const PoisonedAllocator<U> &) {}
+  T * allocate(std::size_t n)
+  {
+    void * p = ::operator new(n * sizeof(T));
+    std::memset(p, 0x5A, n * sizeof(T));
+    return static_cast<T *>(p);
+  }
+  void deallocate(T * p, std::size_t) {::operator delete(p);}
+  template<typename U>
+  bool operator==(const PoisonedAllocator<U> &) const {return true;}
+  template<typename U>
+  bool operator!=(const PoisonedAllocator<U> &) const {return false;}
+};
+
 }  // namespace
 
 class IMUFilterNodeTest : public ::testing::Test
@@ -163,10 +186,12 @@ protected:
     rclcpp::init(static_cast<int>(argv.size()), argv.data());
   }
 
-  void startNodes(const std::vector<std::string> & params)
+  void startNodes(const std::vector<std::string> & params, bool poison_node_memory = false)
   {
     initRos(params);
-    filter_ = std::make_shared<IMUFilterNode>();
+    filter_ = poison_node_memory ?
+      std::allocate_shared<IMUFilterNode>(PoisonedAllocator<IMUFilterNode>()) :
+      std::make_shared<IMUFilterNode>();
     helper_ = std::make_shared<rclcpp::Node>("imu_filter_test_helper");
     pub_ = helper_->create_publisher<Imu>(INPUT_TOPIC, rclcpp::SensorDataQoS());
     sub_ = helper_->create_subscription<Imu>(
@@ -488,12 +513,14 @@ TEST_F(IMUFilterNodeTest, DISABLED_FractionalCalibrationTimeIsHonoured)
 
 // BUG: with calculate_covariance=true the base_link covariance matrices are never initialised
 // before calibration finishes (Eigen::Matrix3d is uninitialised by default), so every message
-// published during calibration carries indeterminate covariance values.
+// published during calibration carries indeterminate covariance values. The node is built in
+// pattern-filled storage so the result does not depend on what the heap held before.
 TEST_F(IMUFilterNodeTest, DISABLED_CovarianceIsZeroWhileCalibrating)
 {
   startNodes(
     {"calculate_bias:=true", "calculate_covariance:=true", "calibration_time:=1.0",
-      "sensor_frequency:=10.0"});
+      "sensor_frequency:=10.0"},
+    true);
   waitForConnection();
   auto data = makeStationarySamples(3);
   for (int i = 0; i < 3; i++) {

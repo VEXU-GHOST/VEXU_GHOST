@@ -138,10 +138,13 @@ def test_failed_voice_query_falls_back_to_local_lookup(make_node, tmp_path):
 def test_music_unique_match_is_case_and_whitespace_insensitive(
         make_node, run_mock, model_file, music_dir):
     node = make_node(f'model:={model_file}', f'music_folder:={music_dir}')
-    _music(node, '  Victory \n')
+    # Repeat so a missed match (random pick from all files) cannot hit the right file by luck.
+    random.seed(7)
+    for _ in range(20):
+        _music(node, '  Victory \n')
     calls = _play_calls(run_mock)
-    assert len(calls) == 1
-    assert calls[0].args[0] == ['play', str(music_dir / 'VICTORY_theme.wav')]
+    assert len(calls) == 20
+    assert {tuple(c.args[0]) for c in calls} == {('play', str(music_dir / 'VICTORY_theme.wav'))}
 
 
 def test_music_mp3_files_are_playable(make_node, run_mock, model_file, music_dir):
