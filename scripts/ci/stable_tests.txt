@@ -1,4 +1,0 @@
-# Test targets that block merging when they fail, one per line as <package>/<test_target>
-# (the JUnit file name without .xml, e.g. ghost_util/test_angle_util).
-# Every test not listed here is quarantined: it runs and is reported, but never blocks.
-# Promote a test after 10 green runs in a row on develop.
