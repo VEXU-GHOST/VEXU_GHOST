@@ -121,6 +121,10 @@ jobs:
       packages: read
     steps:
       - uses: actions/checkout@v4
+        with:
+          # Full commit history (no blobs) so lint can diff against the merge base.
+          fetch-depth: 0
+          filter: blob:none
       - name: Init submodules
         run: git submodule update --init --depth 1 01_Libraries/ghost_estimation/src/shared 09_External/yaml-cpp
       - uses: ./.github/actions/load-image
@@ -134,6 +138,7 @@ jobs:
           key: ccache-ros-${{ github.sha }}
           restore-keys: ccache-ros-
       - name: Build
+        id: build
         run: CI_COVERAGE=1 scripts/ci/run_in_image.sh "${{ needs.image.outputs.ref }}" scripts/ci/build_ros.sh
       - name: Smoke test
         run: scripts/ci/run_in_image.sh "${{ needs.image.outputs.ref }}" scripts/ci/smoke_test.sh
@@ -143,6 +148,14 @@ jobs:
       - name: Coverage
         if: ${{ !cancelled() && steps.test.outcome != 'skipped' }}
         run: scripts/ci/run_in_image.sh "${{ needs.image.outputs.ref }}" scripts/ci/coverage.sh
+      - name: Lint (report only)
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        continue-on-error: true
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          git cat-file -e "${BASE}^{commit}" 2>/dev/null || BASE=HEAD~1
+          scripts/ci/run_in_image.sh "${{ needs.image.outputs.ref }}" scripts/ci/lint.sh "$BASE"
       - name: Collect JUnit results
         if: ${{ !cancelled() }}
         run: |
