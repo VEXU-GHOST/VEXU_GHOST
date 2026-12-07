@@ -112,7 +112,7 @@ jobs:
           compression-level: 0
 
   ros-build:
-    name: ROS build + smoke test
+    name: ROS build + test
     needs: [changes, image]
     runs-on: ubuntu-22.04
     timeout-minutes: 120
@@ -134,9 +134,20 @@ jobs:
           key: ccache-ros-${{ github.sha }}
           restore-keys: ccache-ros-
       - name: Build
-        run: scripts/ci/run_in_image.sh "${{ needs.image.outputs.ref }}" scripts/ci/build_ros.sh
+        run: CI_COVERAGE=1 scripts/ci/run_in_image.sh "${{ needs.image.outputs.ref }}" scripts/ci/build_ros.sh
       - name: Smoke test
         run: scripts/ci/run_in_image.sh "${{ needs.image.outputs.ref }}" scripts/ci/smoke_test.sh
+      - name: Tests (only stable tests block)
+        id: test
+        run: scripts/ci/run_in_image.sh "${{ needs.image.outputs.ref }}" scripts/ci/test_ros.sh
+      - name: Coverage
+        if: ${{ !cancelled() && steps.test.outcome != 'skipped' }}
+        run: scripts/ci/run_in_image.sh "${{ needs.image.outputs.ref }}" scripts/ci/coverage.sh
+      - name: Collect JUnit results
+        if: ${{ !cancelled() }}
+        run: |
+          sudo mkdir -p ci_results/junit
+          sudo find build -path '*/test_results/*.xml' -exec cp --parents {} ci_results/junit/ \; 2>/dev/null || true
       - if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4
         with:
@@ -148,6 +159,67 @@ jobs:
         timeout-minutes: 30
         with:
           limit-access-to-actor: true
+
+  report:
+    name: Report
+    needs: [changes, image, ros-build]
+    if: ${{ always() && needs.changes.outputs.run == 'true' }}
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts/ci
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: ci-results-*
+          path: results
+      - name: Fetch develop coverage baseline
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          run_id=$(gh run list -R "${{ github.repository }}" -w CI -b develop -e push -s success -L 1 --json databaseId -q '.[0].databaseId' || true)
+          if [ -n "$run_id" ]; then
+            gh run download "$run_id" -R "${{ github.repository }}" -n ci-results-ros -D baseline || true
+          fi
+      - name: Build report
+        env:
+          JOBS: ${{ toJSON(needs) }}
+        run: |
+          jobs=$(echo "$JOBS" | jq -c 'map_values(.result)')
+          python3 scripts/ci/report.py results report/comment.md --jobs "$jobs" \
+            --baseline-coverage baseline/coverage.json \
+            --sha "${{ github.event.pull_request.head.sha || github.sha }}" \
+            --run-url "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          echo "${{ github.event.pull_request.number }}" > report/pr_number
+          cat report/comment.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ci-report
+          path: report/
+      - name: Post PR comment
+        # Fork PRs get a read-only token; ci-comment.yml posts for them.
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            const body = fs.readFileSync('report/comment.md', 'utf8');
+            const marker = '<!-- vexu-ghost-ci-report -->';
+            const { owner, repo } = context.repo;
+            const issue_number = context.payload.pull_request.number;
+            const comments = await github.paginate(github.rest.issues.listComments, { owner, repo, issue_number });
+            const old = comments.find(c => c.user.type === 'Bot' && c.body.includes(marker));
+            if (old) {
+              await github.rest.issues.updateComment({ owner, repo, comment_id: old.id, body });
+            } else {
+              await github.rest.issues.createComment({ owner, repo, issue_number, body });
+            }
 
   ci-ok:
     name: ci-ok
