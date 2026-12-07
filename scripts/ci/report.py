@@ -126,6 +126,7 @@ def main():
                 '</details>', '']
 
     out.append('Artifacts (JUnit XML, coverage, logs) are on the workflow run.')
+    os.makedirs(os.path.dirname(args.out) or '.', exist_ok=True)
     with open(args.out, 'w') as f:
         f.write('\n'.join(out) + '\n')
 
