@@ -272,8 +272,8 @@ TEST_F(TestVectorMap, testLoadMissingFileExits) {
 }
 
 // BUG: RayCast's final loop starts at i = 0 and reads ray_cast_rays[i - 1], i.e. index
-// SIZE_MAX (out of bounds), so the first rendered ray is undefined behaviour. In a normal
-// build this test may pass by luck; with -D_GLIBCXX_ASSERTIONS it aborts.
+// SIZE_MAX (out of bounds), which segfaults in the default RELEASE build (and aborts
+// with -D_GLIBCXX_ASSERTIONS). Do not re-enable until vector_map.cpp fixes the loop.
 TEST_F(TestVectorMap, DISABLED_testRayCastEndsOnWall) {
   VectorMap map({Line2f(2.0, -1.0, 2.0, 1.0)});
   std::vector<Line2f> render;

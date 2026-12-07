@@ -212,11 +212,19 @@ TEST_F(TestParticleFilter, testRobustObservationLikelihood) {
   EXPECT_DOUBLE_EQ(0.7, pf.GetRobustObservationLikelihood(5.0, 1.0, 0.5, 0.7));
 }
 
-TEST_F(TestParticleFilter, testPredictedPointCloudEmptyMapLeavesSizedScan) {
+// BUG: GetPredictedPointCloud resizes scan to uninitialized Eigen::Vector2f elements
+// (particle_filter.cpp:78) and returns early when vertical_lines_ or horizontal_lines_
+// is empty (particle_filter.cpp:93), leaving scan unpopulated instead of max-range rays.
+TEST_F(TestParticleFilter, DISABLED_testPredictedPointCloudEmptyMapIsMaxRange) {
   ParticleFilter pf(config_);
-  std::vector<Vector2f> scan;
+  std::vector<Vector2f> scan(10, Vector2f(0.0f, 0.0f));
   pf.GetPredictedPointCloud(Vector2f(0, 0), 0.0, 10, 0.05, 10.0, -M_PI, M_PI, &scan);
-  EXPECT_EQ(10u, scan.size());
+  ASSERT_EQ(10u, scan.size());
+  for (size_t i = 0; i < scan.size(); i++) {
+    const float a = -M_PI + (2.0 * M_PI) * i / 10.0;
+    EXPECT_NEAR(10.0 * std::cos(a), scan[i].x(), 1e-3) << "ray " << i;
+    EXPECT_NEAR(10.0 * std::sin(a), scan[i].y(), 1e-3) << "ray " << i;
+  }
 }
 
 TEST_F(TestParticleFilter, testPredictedPointCloudSquareRoom) {
@@ -326,7 +334,7 @@ TEST_F(TestParticleFilter, testPredictNoiselessMotion) {
   EXPECT_DOUBLE_EQ(0.5, particles[0].weight);
 }
 
-TEST_F(TestParticleFilter, testPredictNoZeroMotionNoChange) {
+TEST_F(TestParticleFilter, testPredictZeroMotionNoChange) {
   config_.k1 = config_.k5 = config_.k9 = 0.5;
   ParticleFilter pf(config_);
   pf.Initialize(map_path_, Vector2f(0, 0), 0.0);
@@ -399,6 +407,74 @@ TEST_F(TestParticleFilter, testResampleProportionalToWeight) {
   EXPECT_NEAR(750, heavy, 50);
 }
 
+TEST_F(TestParticleFilter, testLowVarianceResampleSystematicProportions) {
+  ParticleFilter pf(config_);
+  pf.SetParticlesForTesting(
+  {
+    Particle{Vector2f(0, 0), 0.1, 1.0},
+    Particle{Vector2f(1, 0), 0.2, 3.0},
+    Particle{Vector2f(2, 0), 0.3, 0.0},
+    Particle{Vector2f(3, 0), 0.4, 4.0}});
+  pf.LowVarianceResample(80);
+  std::vector<Particle> particles;
+  pf.GetParticles(&particles);
+  ASSERT_EQ(80u, particles.size());
+  int counts[4] = {0, 0, 0, 0};
+  for (const Particle & p : particles) {
+    EXPECT_DOUBLE_EQ(1.0 / 80.0, p.weight);
+    const int idx = static_cast<int>(std::round(p.loc.x()));
+    ASSERT_GE(idx, 0);
+    ASSERT_LE(idx, 3);
+    counts[idx]++;
+  }
+  EXPECT_EQ(10, counts[0]);
+  EXPECT_EQ(30, counts[1]);
+  EXPECT_EQ(0, counts[2]);
+  EXPECT_EQ(40, counts[3]);
+}
+
+TEST_F(TestParticleFilter, testLowVarianceResampleShrinkAndGrow) {
+  ParticleFilter pf(config_);
+  // Shrink: 20 particles -> 8 particles with 3:1 weight ratio.
+  std::vector<Particle> fat;
+  for (int i = 0; i < 20; i++) {
+    fat.push_back(Particle{Vector2f(i < 10 ? 0.0 : 1.0, 0.0), 0.0, i < 10 ? 3.0 : 1.0});
+  }
+  pf.SetParticlesForTesting(fat);
+  pf.LowVarianceResample(8);
+  std::vector<Particle> particles;
+  pf.GetParticles(&particles);
+  ASSERT_EQ(8u, particles.size());
+  int at_zero = 0;
+  for (const Particle & p : particles) {
+    EXPECT_DOUBLE_EQ(1.0 / 8.0, p.weight);
+    at_zero += (p.loc.x() == 0.0);
+  }
+  EXPECT_EQ(6, at_zero);
+
+  // Grow: 2 particles -> 12 particles with 1:3 weight ratio.
+  pf.SetParticlesForTesting(
+  {
+    Particle{Vector2f(2.0, 0.0), 0.0, 1.0},
+    Particle{Vector2f(3.0, 0.0), 0.0, 3.0}});
+  pf.LowVarianceResample(12);
+  pf.GetParticles(&particles);
+  ASSERT_EQ(12u, particles.size());
+  int at_two = 0;
+  for (const Particle & p : particles) {
+    EXPECT_DOUBLE_EQ(1.0 / 12.0, p.weight);
+    at_two += (p.loc.x() == 2.0);
+  }
+  EXPECT_EQ(3, at_two);
+
+  // weight_sum_ was reset to 1.0, so GetLocation returns the exact mean of the grown cloud.
+  Vector2f loc(0, 0);
+  float angle = 0.0;
+  std::array<double, 36> cov;
+  pf.GetLocation(&loc, &angle, &cov);
+  EXPECT_NEAR(2.75, loc.x(), 1e-5);
+}
+
 TEST_F(TestParticleFilter, testGetLocationWeightedMean) {
   ParticleFilter pf(config_);
   pf.Initialize(map_path_, Vector2f(0, 0), 0.0);  // sets weight_sum_ = 1
@@ -421,9 +497,9 @@ TEST_F(TestParticleFilter, testGetLocationWeightedMean) {
       EXPECT_DOUBLE_EQ(0.0, cov[i]) << i;
     }
   }
-  EXPECT_GT(cov[0], 0.0);
-  EXPECT_GT(cov[7], 0.0);
-  EXPECT_GT(cov[35], 0.0);
+  EXPECT_NEAR(0.25, cov[0], 1e-6);
+  EXPECT_NEAR(0.25, cov[7], 1e-6);
+  EXPECT_NEAR(0.01, cov[35], 1e-6);
 }
 
 TEST_F(TestParticleFilter, testGetLocationCircularAngleMean) {

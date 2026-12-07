@@ -153,6 +153,26 @@ TEST_F(TestSecondOrderLowPassFilter, testResetByReconstruction) {
   EXPECT_NEAR(0.0, filter.updateFilter(1.0), 1e-6);
 }
 
+TEST_F(TestSecondOrderLowPassFilter, testZeroTimestepHoldsState) {
+  SecondOrderLowPassFilter filter(10.0, 0.707, 0.0);
+  for (int n = 0; n < 10; n++) {
+    float out = filter.updateFilter(100.0);
+    ASSERT_TRUE(std::isfinite(out)) << "n=" << n;
+    EXPECT_NEAR(0.0, out, 1e-3) << "n=" << n;
+  }
+}
+
+// BUG: w0 == 0 gives wd_ = 0 and computes wd_ / w0_ and w0_ / wd_ (0/0 = NaN) in
+// second_order_low_pass_filter.cpp:47,54-56, so every output is NaN.
+TEST_F(TestSecondOrderLowPassFilter, DISABLED_testZeroCutoffHoldsState) {
+  SecondOrderLowPassFilter filter(0.0, 0.707, 0.01);
+  for (int n = 0; n < 10; n++) {
+    float out = filter.updateFilter(100.0);
+    ASSERT_TRUE(std::isfinite(out)) << "n=" << n;
+    EXPECT_FLOAT_EQ(0.0, out);
+  }
+}
+
 // BUG: header documents zeta in [0.0, 1.0], but zeta == 1 (critical damping) gives
 // wd = 0 and the coefficients divide by wd, so every output is NaN.
 TEST_F(TestSecondOrderLowPassFilter, DISABLED_testCriticallyDampedIsFinite) {
@@ -166,4 +186,19 @@ TEST_F(TestSecondOrderLowPassFilter, DISABLED_testCriticallyDampedIsFinite) {
     prev = out;
   }
   EXPECT_NEAR(1.0, prev, 1e-3);
+}
+
+// BUG: zeta > 1 (overdamped) computes sqrt(1 - zeta^2) and acos(zeta) in
+// second_order_low_pass_filter.cpp:43-44, producing NaN coefficients and outputs.
+TEST_F(TestSecondOrderLowPassFilter, DISABLED_testOverdampedIsFinite) {
+  SecondOrderLowPassFilter filter(10.0, 1.5, 0.01);
+  float prev = 0.0;
+  for (int n = 0; n < 500; n++) {
+    float out = filter.updateFilter(1.0);
+    ASSERT_TRUE(std::isfinite(out)) << "n=" << n;
+    EXPECT_GE(out, prev - 1e-6);  // overdamped: no overshoot
+    EXPECT_LE(out, 1.0 + 1e-6);
+    prev = out;
+  }
+  EXPECT_NEAR(1.0, prev, 1e-2);
 }

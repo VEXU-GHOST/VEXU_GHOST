@@ -281,6 +281,12 @@ void ParticleFilter::LowVarianceResample(std::size_t target_size)
 void ParticleFilter::SetParticlesForTesting(vector<Particle> new_particles)
 {
   particles_ = new_particles;
+  weight_bins_.resize(particles_.size());
+  weight_sum_ = 0.0;
+  for (std::size_t i = 0; i < particles_.size(); i++) {
+    weight_sum_ += particles_[i].weight;
+    weight_bins_[i] = weight_sum_;
+  }
 }
 
 void ParticleFilter::ObserveLaser(
