@@ -1,5 +1,3 @@
-import math
-
 from cv_perception.cv_common import RawDetection
 import cv_detector_array
 from geometry_msgs.msg import TransformStamped
@@ -202,8 +200,10 @@ def test_markers_published_in_camera_link_when_subscribed(node):
     p = markers[0].pose.position
     assert (p.x, p.y, p.z) == pytest.approx((2.0, 0.0, 0.0))
     assert (markers[0].color.r, markers[0].color.g, markers[0].color.b) == (1.0, 0.0, 0.0)
-    assert markers[1].color.b == pytest.approx(1.0)
-    assert markers[2].color.r == pytest.approx(markers[2].color.b)
+    assert (markers[1].color.r, markers[1].color.g, markers[1].color.b) == pytest.approx(
+        (0.1, 0.4, 1.0))
+    assert (markers[2].color.r, markers[2].color.g, markers[2].color.b) == pytest.approx(
+        (0.8, 0.8, 0.8))
 
 
 def test_tf_failure_publishes_nothing(node):
@@ -222,4 +222,4 @@ def test_make_marker_fields(node):
     assert (m.scale.x, m.scale.y, m.scale.z) == (0.1, 0.1, 0.1)
     assert m.pose.orientation.w == 1.0
     assert (m.pose.position.x, m.pose.position.y, m.pose.position.z) == (1.0, 2.0, 3.0)
-    assert not math.isnan(m.color.g)
+    assert (m.color.r, m.color.g, m.color.b, m.color.a) == pytest.approx((1.0, 0.0, 0.0, 1.0))

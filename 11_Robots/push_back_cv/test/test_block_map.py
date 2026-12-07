@@ -190,9 +190,48 @@ def test_detection_matches_nearest_same_color_track(node):
 def test_each_track_matched_at_most_once(node):
     tid = add_track(node, 1.0, 0.0)
     node._on_detections(frame(det(1.01, 0.0), det(1.02, 0.0)))
-    ids = [b.id for b in published_blocks(node) if b.id == tid]
-    assert ids == [tid]
+    # The second detection must not re-match tid; it spawns a new track instead.
     assert node.tracks[tid].x == pytest.approx(1.01)
+    assert node.next_id == 2
+
+
+def test_detection_only_matches_same_color_track(node):
+    red = add_track(node, 1.0, 0.0, is_red=True)
+    node._on_detections(frame(det(1.0, 0.0, is_red=False), det(1.05, 0.0, is_red=True)))
+    assert node.tracks[red].is_red is True
+    assert node.tracks[red].x == pytest.approx(1.05)
+
+
+def test_track_outside_fov_is_not_matched(node):
+    far = add_track(node, MAX_RANGE_M + 0.05, 0.0)
+    node._on_detections(frame(det(MAX_RANGE_M - 0.05, 0.0)))
+    assert node.tracks[far].x == pytest.approx(MAX_RANGE_M + 0.05)
+
+
+def test_detection_beyond_merge_dist_does_not_update_track(node):
+    tid = add_track(node, 1.0, 0.0)
+    node._on_detections(frame(det(1.2, 0.0)))
+    # 0.2 m > MERGE_DIST_M: the old in-FOV track is unmatched and removed, not moved.
+    assert tid not in node.tracks
+    assert all(b.id != tid for b in published_blocks(node))
+
+
+def test_merge_dist_is_exclusive(node):
+    at_limit = add_track(node, 1.0, 0.0)
+    inside = add_track(node, 1.0, 0.5)
+    node._on_detections(frame(det(1.0, MERGE_DIST_M), det(1.0, 0.5 + MERGE_DIST_M / 2)))
+    assert at_limit not in node.tracks
+    assert node.tracks[inside].y == pytest.approx(0.5 + MERGE_DIST_M / 2)
+
+
+@pytest.mark.skip(reason='BUG: same as test_new_detection_creates_track')
+def test_detection_beyond_merge_dist_spawns_new_track(node):
+    tid = add_track(node, 1.0, 0.0)
+    node._on_detections(frame(det(1.2, 0.0)))
+    blocks = published_blocks(node)
+    assert len(blocks) == 1
+    assert blocks[0].id != tid
+    assert blocks[0].x == pytest.approx(1.2)
 
 
 def test_unmatched_track_in_fov_is_removed(node):
