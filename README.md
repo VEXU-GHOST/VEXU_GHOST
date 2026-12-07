@@ -96,6 +96,23 @@ Open a new terminal to pick up the new env.
 ./scripts/launch_sim.sh
 ```
 
+### CI
+
+Every PR into `develop` (and `master`/`onboarding`) runs [`.github/workflows/ci.yml`](.github/workflows/ci.yml) on GitHub-hosted runners:
+
+1. Builds the CI image from `12_Docker/Dockerfile` (cached on GHCR, keyed by the Dockerfile and `package.xml` files).
+2. Builds the ROS workspace with colcon.
+3. Runs the smoke test (`ghost_util/test/test_smoke.cpp`).
+
+`ci-ok` is the single check that summarizes the run. Draft PRs and docs-only changes skip the build.
+
+To reproduce CI locally:
+
+```bash
+docker build -f 12_Docker/Dockerfile -t vexu-ci:local .
+scripts/ci/run_in_image.sh vexu-ci:local "scripts/ci/build_ros.sh && scripts/ci/smoke_test.sh"
+```
+
 ### Real robot USB access
 
 ```bash
