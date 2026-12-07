@@ -17,7 +17,11 @@ fi
 # there and restore the file afterwards.
 cp robots.yaml "$CI_RESULTS/robots.yaml.bak"
 trap 'cp "$CI_RESULTS/robots.yaml.bak" "$VEXU_HOME/robots.yaml"' EXIT
-sed -i "s/^selected_robot:.*/selected_robot: ${ROBOT}/" robots.yaml
+sed -i -E "s/^selected_robot[[:space:]]*:.*/selected_robot: ${ROBOT}/" robots.yaml
+if ! grep -qx "selected_robot: ${ROBOT}" robots.yaml; then
+    write_status "$STATUS" fail "could not set selected_robot to $ROBOT in robots.yaml"
+    exit 1
+fi
 
 log="$CI_RESULTS/pros-$ROBOT.log"
 {
