@@ -474,6 +474,37 @@ TEST_F(EkfPfNodeTest, laserScanProducesPredictedAndObservedScanMarkers) {
   }
 }
 
+TEST_F(EkfPfNodeTest, skipRangeDropsEveryBucketItOverlaps) {
+  // skip_index_max 25 ends mid-bucket, so the skipped range [10, 25] covers predicted rays 10 and
+  // 20 and every observed bucket starting at 10 or 20 (raw indices 10..29).
+  startNode(
+  {
+    "particle_filter.use_skip_range:=true",
+    "particle_filter.skip_index_min:=10",
+    "particle_filter.skip_index_max:=25",
+  });
+
+  constexpr std::size_t kNumRays = 40;
+  sensor_msgs::msg::LaserScan scan;
+  scan.header.frame_id = "lidar_link";
+  scan.angle_min = -M_PI;
+  scan.angle_increment = 2.0 * M_PI / kNumRays;
+  scan.angle_max = scan.angle_min + (kNumRays - 1) * scan.angle_increment;
+  scan.range_min = 0.1;
+  scan.range_max = 5.0;
+  scan.ranges.assign(kNumRays, 1.0);
+
+  ASSERT_TRUE(
+    spinUntil(
+      [&]() {return last_debug_ && last_debug_->markers.size() == 2;},
+      [&]() {laser_pub_->publish(scan);}));
+
+  // Predicted rays at raw indices 0, 10, 20, 30: 10 and 20 are skipped.
+  EXPECT_EQ(2u, last_debug_->markers[0].points.size());
+  // Observed raw indices 0..9 and 30..39 are kept.
+  EXPECT_EQ(20u, last_debug_->markers[1].points.size());
+}
+
 TEST_F(EkfPfNodeTest, laserScanPullsEstimateTowardTruePose) {
   startNode(laserUpdateParams(true));
   Pose2D before{}, after{};
