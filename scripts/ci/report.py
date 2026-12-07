@@ -60,7 +60,7 @@ def main():
         ('V5 firmware (CLYDE)', 'pros-firmware', 'pros-CLYDE'),
         ('V5 firmware (BLINKY)', 'pros-firmware', 'pros-BLINKY'),
         ('Sensor host firmware (RP2040)', 'sensor-host-firmware', 'sensor-host'),
-        ('Lint (report only)', 'lint', 'lint'),
+        ('Lint (report only)', 'ros-build', 'lint'),
         ('Coverage (report only)', 'ros-build', 'coverage'),
     ]:
         s, detail = read_status(r, status)
