@@ -166,12 +166,14 @@ A short tour of what `docker compose build` and `docker compose up -d` actually 
 
 ### Image build ([Dockerfile](Dockerfile))
 
-1. **Base:** `osrf/ros:humble-desktop-jammy` — Ubuntu 22.04 with ROS 2 Humble desktop pre-installed.
-2. **System packages + Python (one RUN layer):** apt installs toolchain (gcc, cmake, gdb), ROS/colcon tooling, and the deps that later stages need (gfortran-10, liblapack-dev, swig, …); pip installs `pros-cli==3.5.6`, `piper-tts`, `colcon-lint`; `rosdep init` runs once. Apt lists are kept through to the final rosdep install so `apt-get update` runs exactly once per build.
-3. **Ghost `.deb` packages** ([install_ghost_debs.sh](install_ghost_debs.sh)): downloads prebuilt CasADi, IPOPT, MUMPS, BT.CPP, rplidar, etc. from the `ghost_dependencies` GitHub repo and `dpkg -i`s them. Run with `VEXU_SKIP_APT=1` to skip the script's own apt refresh (the one from step 2 is still fresh).
-4. **`rosdep install` on a snapshot of the workspace:** the full repo is `COPY`'d to `/vexu` just so rosdep can read every `package.xml`. Bind-mount at runtime replaces `/vexu` anyway, so the snapshot is throwaway. Code edits re-run this step; it's fast because apt packages are already installed.
-5. **Shell env setup:** writes `/etc/profile.d/vexu-ros.sh` and sources it from `/etc/bash.bashrc` so every `docker compose exec vexu bash` has `ros2`, `colcon`, and the workspace overlay on PATH automatically. (The ENTRYPOINT sources the same env for `CMD`-invoked shells; exec shells bypass ENTRYPOINT, hence the bashrc hook.)
-6. **Entrypoint** ([entrypoint.sh](entrypoint.sh)): sources `/opt/ros/humble/setup.bash`, then sources `$VEXU_HOME/install/setup.bash` if it exists, then `exec "$@"`.
+1. **Base:** `ARG BASE_IMAGE=osrf/ros:humble-desktop-jammy` — Ubuntu 22.04 with ROS 2 Humble desktop pre-installed (amd64). For native `arm64` / NVIDIA Jetson Orin Nano builds, set `VEXU_PLATFORM=linux/arm64` and `VEXU_BASE_IMAGE=ros:humble-ros-base-jammy` (or an L4T JetPack base) in `.env`.
+2. **Build context ([Dockerfile.dockerignore](Dockerfile.dockerignore)):** whitelists only `package.xml` manifests and `12_Docker/{entrypoint.sh,install_ghost_debs.sh}` (~3 KB instead of sending `.git/` and source trees). A lightweight `manifests` stage extracts `package.xml` files via a BuildKit bind mount.
+3. **System packages + Python (separate cached layers):** apt installs toolchain (gcc, cmake, gdb), ROS/colcon tooling, and runtime deps (`libgfortran5`, `liblapack-dev`, `swig`, …) using BuildKit cache mounts for `/var/cache/apt` and `/var/lib/apt/lists` (zero apt-list bloat in image layers). Python tooling (`pros-cli==3.5.6`, `piper-tts==1.2.0`, `colcon-lint`, `setuptools==61`) installs in its own cached layer so pip changes don't re-run apt.
+4. **Ghost `.deb` packages** ([install_ghost_debs.sh](install_ghost_debs.sh)): downloads all 8 prebuilt `.deb`s (CasADi, IPOPT, MUMPS, BT.CPP, rplidar, etc.) for the container's architecture (`amd64` or `arm64`) in parallel into a temp dir and installs them in a single `apt-get install --no-install-recommends` call.
+5. **Batched `rosdep install`:** bind-mounts the `manifests` stage (keeping `/vexu` clean in the image layer and keying cache on `package.xml` content) and installs all resolved packages in one `apt-get install --no-install-recommends` pass. On `arm64`, Gazebo keys are skipped automatically (matching `scripts/build.sh`).
+6. **Shell env + Entrypoint** ([entrypoint.sh](entrypoint.sh), [bashrc](bashrc)): appends a hook to `/etc/bash.bashrc` that sources `/vexu/12_Docker/bashrc` (bind-mounted, so edits apply to new `docker compose exec` shells without a rebuild). The entrypoint sources `/opt/ros/humble/setup.bash`, then `$VEXU_HOME/${VEXU_COLCON_INSTALL_BASE:-install}/setup.bash` if it exists, then `exec "$@"`.
+
+> **Faster layer export (optional):** On hosts using the containerd image store (Docker Desktop / Docker Engine 29+), `docker buildx build -f 12_Docker/Dockerfile --output type=image,name=vexu-ghost-vexu,compression=zstd .` compresses layers with zstd (~3–4x faster than gzip).
 
 ### Runtime ([../docker-compose.yml](../docker-compose.yml))
 

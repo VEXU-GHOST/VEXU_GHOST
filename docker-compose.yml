@@ -24,12 +24,16 @@
 
 services:
   vexu:
-    #osrf/ros:humble-desktop-jammy is amd64-only, so the build fails on Apple Silicon (arm64).
-    #Force amd64 so it runs under Rosetta/QEMU emulation, remove ts if the base image gets a native arm64 manifest
-    platform: linux/amd64
+    # osrf/ros:humble-desktop-jammy is amd64-only, so default to linux/amd64 on Apple Silicon.
+    # For native arm64 builds (e.g. NVIDIA Jetson Orin Nano), override in .env:
+    #   VEXU_PLATFORM=linux/arm64
+    #   VEXU_BASE_IMAGE=ros:humble-ros-base-jammy
+    platform: ${VEXU_PLATFORM:-linux/amd64}
     build:
       context: .
       dockerfile: 12_Docker/Dockerfile
+      args:
+        BASE_IMAGE: ${VEXU_BASE_IMAGE:-osrf/ros:humble-desktop-jammy}
     container_name: vexu-ghost
     # Many hosts give containers broken DNS; rosdep needs raw.githubusercontent.com.
     dns:
