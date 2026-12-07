@@ -1,0 +1,39 @@
+name: Load CI image
+description: Pull the CI image from GHCR, or load it from the ci-image artifact for runs that could not push.
+inputs:
+  ref:
+    description: Image reference
+    required: true
+  artifact:
+    description: "'true' if the image was passed as an artifact"
+    required: false
+    default: 'false'
+  token:
+    description: GitHub token for GHCR
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Free disk space
+      shell: bash
+      run: |
+        sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+        df -h /
+    - if: inputs.artifact == 'true'
+      uses: actions/download-artifact@v4
+      with:
+        name: ci-image
+        path: /tmp
+    - shell: bash
+      env:
+        REF: ${{ inputs.ref }}
+        FROM_ARTIFACT: ${{ inputs.artifact }}
+        TOKEN: ${{ inputs.token }}
+        ACTOR: ${{ github.actor }}
+      run: |
+        if [ "$FROM_ARTIFACT" == "true" ]; then
+          docker load -i /tmp/ci-image.tar && rm /tmp/ci-image.tar
+        else
+          echo "$TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin
+          docker pull "$REF"
+        fi

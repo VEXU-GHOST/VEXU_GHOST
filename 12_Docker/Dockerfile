@@ -70,9 +70,14 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libsox-fmt-mp3 \
     qtwayland5 \
     libxkbcommon0 \
+    gcc-arm-none-eabi \
+    libnewlib-arm-none-eabi \
+    libstdc++-arm-none-eabi-newlib \
+    uncrustify \
  && pip3 install --no-cache-dir --upgrade pip \
  && pip3 install --no-cache-dir \
     colcon-lint \
+    gcovr==7.2 \
     setuptools==61 \
     piper-tts==1.2.0 \
     "pros-cli==${PROS_CLI_VERSION}" \

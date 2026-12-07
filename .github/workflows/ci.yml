@@ -1,0 +1,170 @@
+name: CI
+
+on:
+  # Every PR, so PRs stacked on other branches are checked too.
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  push:
+    branches: [develop, master, onboarding]
+  workflow_dispatch:
+    inputs:
+      debug_enabled:
+        type: boolean
+        description: Open a tmate session (30 min max) if a job fails
+        default: false
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  IMAGE_REPO: ghcr.io/vexu-ghost/vexu_ghost-ci
+
+jobs:
+  changes:
+    name: Detect changes
+    runs-on: ubuntu-22.04
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.filter.outputs.run }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: filter
+        env:
+          EVENT: ${{ github.event_name }}
+          DRAFT: ${{ github.event.pull_request.draft }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if [ "$EVENT" != "pull_request" ]; then echo "run=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          if [ "$DRAFT" == "true" ]; then
+            echo "Draft PR: skipping builds until it is marked ready for review."
+            echo "run=false" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          code=$(git diff --name-only --no-renames "$BASE_SHA" HEAD | grep -Ev '(\.md$|^docs/|^LICENSE|^\.github/ISSUE_TEMPLATE/)' || true)
+          if [ -z "$code" ]; then
+            echo "Only docs changed: skipping builds."
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  image:
+    name: CI image
+    needs: changes
+    if: needs.changes.outputs.run == 'true'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      ref: ${{ steps.tag.outputs.ref }}
+      artifact: ${{ steps.build.outputs.artifact }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: tag
+        run: |
+          hash=$(cat .dockerignore 12_Docker/Dockerfile 12_Docker/install_ghost_debs.sh 12_Docker/entrypoint.sh \
+                     12_Docker/bashrc $(git ls-files '*package.xml') | sha256sum | cut -c1-16)
+          echo "ref=${IMAGE_REPO}:${hash}" >> "$GITHUB_OUTPUT"
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: exists
+        run: |
+          if docker manifest inspect "${{ steps.tag.outputs.ref }}" > /dev/null 2>&1; then
+            echo "Image ${{ steps.tag.outputs.ref }} already published."
+            echo "found=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "found=false" >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.exists.outputs.found == 'false'
+        uses: docker/setup-buildx-action@v3
+      - id: build
+        if: steps.exists.outputs.found == 'false'
+        env:
+          REF: ${{ steps.tag.outputs.ref }}
+          CAN_PUSH: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+        run: |
+          args=(--file 12_Docker/Dockerfile --tag "$REF"
+                --label "org.opencontainers.image.source=https://github.com/${{ github.repository }}"
+                --cache-from type=gha --cache-to type=gha,mode=max)
+          if [ "$CAN_PUSH" == "true" ] && docker buildx build "${args[@]}" --push .; then
+            echo "artifact=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "Cannot push to GHCR from this run; passing the image as an artifact instead."
+            docker buildx build "${args[@]}" --output "type=docker,dest=/tmp/ci-image.tar" .
+            echo "artifact=true" >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.build.outputs.artifact == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-image
+          path: /tmp/ci-image.tar
+          retention-days: 1
+          compression-level: 0
+
+  ros-build:
+    name: ROS build + smoke test
+    needs: [changes, image]
+    runs-on: ubuntu-22.04
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/checkout@v4
+      - name: Init submodules
+        run: git submodule update --init --depth 1 01_Libraries/ghost_estimation/src/shared 09_External/yaml-cpp
+      - uses: ./.github/actions/load-image
+        with:
+          ref: ${{ needs.image.outputs.ref }}
+          artifact: ${{ needs.image.outputs.artifact }}
+          token: ${{ secrets.GITHUB_TOKEN }}
+      - uses: actions/cache@v4
+        with:
+          path: .ccache
+          key: ccache-ros-${{ github.sha }}
+          restore-keys: ccache-ros-
+      - name: Build
+        run: scripts/ci/run_in_image.sh "${{ needs.image.outputs.ref }}" scripts/ci/build_ros.sh
+      - name: Smoke test
+        run: scripts/ci/run_in_image.sh "${{ needs.image.outputs.ref }}" scripts/ci/smoke_test.sh
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-results-ros
+          path: ci_results/
+          if-no-files-found: warn
+      - if: ${{ failure() && github.event_name == 'workflow_dispatch' && inputs.debug_enabled }}
+        uses: mxschmitt/action-tmate@v3
+        timeout-minutes: 30
+        with:
+          limit-access-to-actor: true
+
+  ci-ok:
+    name: ci-ok
+    needs: [changes, image, ros-build]
+    if: always()
+    runs-on: ubuntu-22.04
+    timeout-minutes: 5
+    steps:
+      - env:
+          RUN: ${{ needs.changes.outputs.run }}
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "Job results: $RESULTS"
+          if [ "$RUN" != "true" ]; then
+            [[ "$RESULTS" =~ failure|cancelled ]] && exit 1
+            echo "No code changes or draft PR; nothing to check."; exit 0
+          fi
+          for r in $RESULTS; do
+            if [ "$r" != "success" ]; then echo "A required job did not succeed."; exit 1; fi
+          done
