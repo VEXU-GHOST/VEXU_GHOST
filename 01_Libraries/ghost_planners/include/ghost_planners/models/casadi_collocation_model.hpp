@@ -75,6 +75,16 @@ public:
     return param_vector_;
   }
 
+  const casadi::SX & getCostFunction() const
+  {
+    return cost_function_;
+  }
+
+  const casadi::SX & getConstraintVector() const
+  {
+    return constraint_vector_;
+  }
+
 private:
   YAML::Node config_;
 

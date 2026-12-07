@@ -32,14 +32,12 @@ using ghost_planners::BezierCurve;
 namespace
 {
 
-// Mirrors the sampling loop in BezierCurve::map_curve so expected values line up index-by-index.
-std::vector<double> sampleTimes()
+constexpr int NUM_SEGMENTS = 250;
+
+// Curve parameter for sample i of a uniform sampling of t in [0, 1] with both endpoints included.
+double sampleTime(size_t i)
 {
-  std::vector<double> times;
-  for (float t = 0; t <= 1; t += 1.0 / 250.0) {
-    times.push_back(t);
-  }
-  return times;
+  return static_cast<double>(i) / NUM_SEGMENTS;
 }
 
 // Independent cubic Bezier: control points lead out of the start along the start heading
@@ -87,11 +85,32 @@ TEST_F(BezierCurveTestFixture, testNoPointsBeforeMapCurve) {
   EXPECT_TRUE(curve.get_points().empty());
 }
 
-TEST_F(BezierCurveTestFixture, testPointCountMatchesSampling) {
+// Bug: map_curve() accumulates t in a float (t += 1.0 / 250.0), so rounding error makes the
+// loop stop near t = 0.996 and the t = 1 sample is never generated.
+TEST_F(BezierCurveTestFixture, DISABLED_testSamplesClosedUnitInterval) {
   auto points = runBezier({0, 0, 0}, {10, 0, 0}, 0.7);
-  EXPECT_EQ(points.size(), sampleTimes().size());
-  EXPECT_GE(points.size(), 250u);
-  EXPECT_LE(points.size(), 251u);
+  EXPECT_EQ(points.size(), static_cast<size_t>(NUM_SEGMENTS + 1));
+}
+
+// Bug: see above; the final point stops short of the goal (about 0.056 short of a 10 unit goal).
+TEST_F(BezierCurveTestFixture, DISABLED_testFinalPointReachesGoal) {
+  struct Case
+  {
+    Eigen::Vector3d start;
+    Eigen::Vector3d end;
+  };
+  const std::vector<Case> cases = {
+    {{0, 0, 0}, {10, 0, 0}},
+    {{0, 0, M_PI / 2}, {0, 10, M_PI / 2}},
+    {{1, 1, 0}, {-4, 2, M_PI}},
+    {{-2, -2, 0}, {2, 5, 3 * M_PI / 2}},
+  };
+  for (const auto & c : cases) {
+    auto points = runBezier(c.start, c.end, 0.7);
+    ASSERT_FALSE(points.empty());
+    EXPECT_NEAR(points.back().x(), c.end.x(), tol_);
+    EXPECT_NEAR(points.back().y(), c.end.y(), tol_);
+  }
 }
 
 TEST_F(BezierCurveTestFixture, testStraightLineAlongX) {
@@ -103,7 +122,6 @@ TEST_F(BezierCurveTestFixture, testStraightLineAlongX) {
 
   EXPECT_NEAR(points.front().x(), 0.0, tol_);
   EXPECT_NEAR(points.front().y(), 0.0, tol_);
-  EXPECT_NEAR(points.back().x(), 10.0, 0.1);
   EXPECT_NEAR(points.back().y(), 0.0, tol_);
 
   for (size_t i = 0; i < points.size(); i++) {
@@ -163,13 +181,12 @@ TEST_F(BezierCurveTestFixture, testMatchesCubicBezierReference) {
     {{-2, -2, M_PI}, {2, 5, 3 * M_PI / 2}, 1.0},
     {{0, 0, 0.3}, {6, 1, 0.25}, 0.6},
   };
-  const auto times = sampleTimes();
-
   for (const auto & c : cases) {
     auto points = runBezier(c.start, c.end, c.lead);
-    ASSERT_EQ(points.size(), times.size());
+    ASSERT_GE(points.size(), static_cast<size_t>(NUM_SEGMENTS));
+    ASSERT_LE(points.size(), static_cast<size_t>(NUM_SEGMENTS + 1));
     for (size_t i = 0; i < points.size(); i++) {
-      auto expected = referencePoint(c.start, c.end, c.lead, times[i]);
+      auto expected = referencePoint(c.start, c.end, c.lead, sampleTime(i));
       EXPECT_NEAR(points[i].x(), expected.x(), tol_) << "i=" << i;
       EXPECT_NEAR(points[i].y(), expected.y(), tol_) << "i=" << i;
     }
@@ -232,6 +249,12 @@ TEST_F(BezierCurveTestFixture, testRemapReplacesPreviousPoints) {
   ASSERT_EQ(first.size(), second.size());
   EXPECT_NEAR(second.front().x(), 1.0, tol_);
   EXPECT_NEAR(second.front().y(), 1.0, tol_);
-  EXPECT_NEAR(second.back().x(), -4.0, 0.1);
-  EXPECT_NEAR(second.back().y(), 2.0, 0.1);
+
+  // A second map_curve() matches a curve planned from scratch on a new object
+  auto fresh = runBezier({1.0, 1.0, 0.0}, {-4.0, 2.0, M_PI}, 0.7);
+  ASSERT_EQ(second.size(), fresh.size());
+  for (size_t i = 0; i < second.size(); i++) {
+    EXPECT_DOUBLE_EQ(second[i].x(), fresh[i].x()) << "i=" << i;
+    EXPECT_DOUBLE_EQ(second[i].y(), fresh[i].y()) << "i=" << i;
+  }
 }

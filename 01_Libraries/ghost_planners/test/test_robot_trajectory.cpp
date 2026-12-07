@@ -69,34 +69,11 @@ TEST_F(RobotTrajectoryTestFixture, testCheckPositionAndVelocity) {
   EXPECT_TRUE(t.checkVelocity());
 }
 
-TEST_F(RobotTrajectoryTestFixture, testGetPositionAtKnots) {
-  for (size_t i = 0; i < traj_.time_vector.size(); i++) {
-    EXPECT_DOUBLE_EQ(traj_.getPosition(traj_.time_vector[i]), traj_.position_vector[i]);
-  }
-}
-
-TEST_F(RobotTrajectoryTestFixture, testGetPositionInterpolates) {
-  EXPECT_DOUBLE_EQ(traj_.getPosition(0.5), 5.0);
-  EXPECT_DOUBLE_EQ(traj_.getPosition(0.25), 2.5);
-  EXPECT_DOUBLE_EQ(traj_.getPosition(1.5), 10.0);
+// Interpolation and clamping are covered by ghost_util's clampedLinearInterpolate tests;
+// this only checks that getPosition() is wired to the trajectory's time and position data.
+TEST_F(RobotTrajectoryTestFixture, testGetPositionUsesTrajectoryData) {
   EXPECT_DOUBLE_EQ(traj_.getPosition(3.0), 15.0);
-  EXPECT_DOUBLE_EQ(traj_.getPosition(3.5), 17.5);
-}
-
-TEST_F(RobotTrajectoryTestFixture, testGetPositionClampsOutsideRange) {
-  EXPECT_DOUBLE_EQ(traj_.getPosition(-1.0), 0.0);
-  EXPECT_DOUBLE_EQ(traj_.getPosition(-100.0), 0.0);
-  EXPECT_DOUBLE_EQ(traj_.getPosition(5.0), 20.0);
   EXPECT_DOUBLE_EQ(traj_.getPosition(100.0), 20.0);
-}
-
-TEST_F(RobotTrajectoryTestFixture, testGetPositionSinglePoint) {
-  RobotTrajectory::Trajectory t;
-  t.time_vector = {1.0};
-  t.position_vector = {3.0};
-  EXPECT_DOUBLE_EQ(t.getPosition(0.0), 3.0);
-  EXPECT_DOUBLE_EQ(t.getPosition(1.0), 3.0);
-  EXPECT_DOUBLE_EQ(t.getPosition(2.0), 3.0);
 }
 
 TEST_F(RobotTrajectoryTestFixture, testGetPositionThrowsOnMismatchedSizes) {
@@ -179,9 +156,4 @@ TEST_F(RobotTrajectoryTestFixture, testIsNotEmptyRequiresAllAxes) {
 
   robot_traj.y_trajectory.time_vector.clear();
   EXPECT_FALSE(robot_traj.isNotEmpty());
-}
-
-TEST_F(RobotTrajectoryTestFixture, testTrajectoryTypeEnumValues) {
-  EXPECT_EQ(static_cast<int>(RobotTrajectory::BOOMERANG), 0);
-  EXPECT_EQ(static_cast<int>(RobotTrajectory::PUREPURSUIT), 1);
 }

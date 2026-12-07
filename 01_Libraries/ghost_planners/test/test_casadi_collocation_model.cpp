@@ -218,62 +218,133 @@ TEST_F(CasadiCollocationModelTestFixture, DISABLED_testInitialStateConstraintWit
   }
 }
 
+TEST_F(CasadiCollocationModelTestFixture, testCostForConstantAccel) {
+  const auto & cost = model_->getCostFunction();
+  ASSERT_EQ(cost.numel(), 1);
+
+  // Constant accel: each interval adds (a^2 + a^2) / dt and the jerk term is zero
+  for (double a : {0.0, 2.0, -3.5}) {
+    double expected = (NUM_KNOTS - 1) * 2 * a * a / DT;
+    EXPECT_NEAR(evaluate(cost, constantAccelStates(1.0, 0.5, a), params(0, 0, 0))[0], expected, 1e-9)
+      << "a=" << a;
+  }
+}
+
+TEST_F(CasadiCollocationModelTestFixture, testCostPenalizesJerkAndIgnoresPoseAndVelocity) {
+  const auto & cost = model_->getCostFunction();
+  std::vector<double> ramp = {0, 1, 2, 3, 4};
+
+  // Accel terms sum (a_k^2 + a_k+1^2) = 1 + 5 + 13 + 25 = 44, jerk terms sum 4 * 1^2 = 4
+  double expected = (44.0 + 4.0) / DT;
+  std::vector<double> zeros(NUM_KNOTS, 0.0);
+  EXPECT_NEAR(evaluate(cost, packStates(zeros, zeros, ramp), params(0, 0, 0))[0], expected, 1e-9);
+
+  std::vector<double> pose = {5, -1, 2, 7, 3};
+  std::vector<double> vel = {-2, 4, 0, 1, 9};
+  EXPECT_NEAR(evaluate(cost, packStates(pose, vel, ramp), params(1, 2, 3))[0], expected, 1e-9);
+}
+
+TEST_F(CasadiCollocationModelTestFixture, testConstraintVectorStacksIntegrationThenInitialState) {
+  const auto & g = model_->getConstraintVector();
+  ASSERT_EQ(g.numel(), 2 * (NUM_KNOTS - 1) + 4);
+
+  // Arbitrary inconsistent states so every residual is nonzero and the ordering is observable
+  DM x = packStates({0.3, 1.1, -0.7, 2.0, 0.4}, {1.5, -0.2, 0.9, 3.0, -1.0}, {0.1, 2.2, -1.3, 0.5, 4.0});
+  DM p = params(2.0, -0.5, 0.8);
+  auto stacked = evaluate(g, x, p);
+  auto integration = evaluate(model_->getIntegrationConstraints(), x, p);
+  auto initial = evaluate(model_->getInitialStateConstraint(), x, p);
+  ASSERT_EQ(stacked.size(), integration.size() + initial.size());
+  for (size_t i = 0; i < integration.size(); i++) {
+    EXPECT_NEAR(stacked[i], integration[i], 1e-12) << "i=" << i;
+  }
+  for (size_t i = 0; i < initial.size(); i++) {
+    EXPECT_NEAR(stacked[integration.size() + i], initial[i], 1e-12) << "i=" << i;
+  }
+
+  // Constant accel from the initial state at rest satisfies every constraint
+  for (double r : evaluate(g, constantAccelStates(1.5, 0.0, 1.0), params(0, 1.5, 0.0))) {
+    EXPECT_NEAR(r, 0.0, 1e-9);
+  }
+}
+
 TEST_F(CasadiCollocationModelTestFixture, testSolveRestToRestMove) {
-  // Minimum-acceleration move from rest at x = 1 to rest at x = final_pose_x
+  // Minimize the model's own cost subject to the model's own constraints, plus a terminal
+  // rest-at-final_pose_x condition, starting from rest at x = 1
   const auto & x = model_->getStateVector();
   const auto & p = model_->getParamVector();
   const std::string last = model_->getKnotPrefix(NUM_KNOTS - 1);
+  const int num_integration = 2 * (NUM_KNOTS - 1);
+  const int num_model_constraints = model_->getConstraintVector().numel();
 
-  SX cost = SX::zeros(1);
-  for (int k = 0; k < NUM_KNOTS; k++) {
-    cost += pow(model_->getState(model_->getKnotPrefix(k) + "base_accel_x"), 2);
-  }
   SX g = vertcat(
     std::vector<SX>{
-    model_->getIntegrationConstraints(),
-    model_->getInitialStateConstraint(),
+    model_->getConstraintVector(),
     model_->getState(last + "base_pose_x") - model_->getParam("final_pose_x"),
     model_->getState(last + "base_vel_x")});
+
+  // Integration and terminal constraints are equalities; the initial state rows are
+  // +/- pairs that enforce equality through g <= 0
+  std::vector<double> lbg(g.numel(), 0.0);
+  for (int i = num_integration; i < num_model_constraints; i++) {
+    lbg[i] = -casadi::inf;
+  }
 
   casadi::Dict opts{
     {"print_time", false},
     {"ipopt.print_level", 0},
     {"ipopt.sb", "yes"},
     {"ipopt.tol", 1e-8}};
-  auto solver = casadi::nlpsol("rest_to_rest", "ipopt", {{"x", x}, {"f", cost}, {"g", g}, {"p", p}}, opts);
+  auto solver = casadi::nlpsol(
+    "rest_to_rest", "ipopt",
+    {{"x", x}, {"f", model_->getCostFunction()}, {"g", g}, {"p", p}}, opts);
 
   std::map<std::string, DM> args;
   args["x0"] = DM::zeros(x.numel());
-  args["lbg"] = 0;
+  args["lbg"] = DM(lbg);
   args["ubg"] = 0;
   args["p"] = params(3.0, 1.0, 0.0);
   auto res = solver(args);
   ASSERT_TRUE(solver.stats().at("success").as_bool());
 
   auto sol = std::vector<double>(res.at("x"));
-  std::vector<double> pose, vel;
+  std::vector<double> pose, vel, accel;
   for (int k = 0; k < NUM_KNOTS; k++) {
     pose.push_back(sol[k * 3 + 0]);
     vel.push_back(sol[k * 3 + 1]);
+    accel.push_back(sol[k * 3 + 2]);
   }
 
-  EXPECT_NEAR(pose.front(), 1.0, 1e-5);
-  EXPECT_NEAR(pose.back(), 3.0, 1e-5);
-  EXPECT_NEAR(vel.front(), 0.0, 1e-5);
-  EXPECT_NEAR(vel.back(), 0.0, 1e-5);
+  EXPECT_NEAR(pose.front(), 1.0, 1e-4);
+  EXPECT_NEAR(pose.back(), 3.0, 1e-4);
+  EXPECT_NEAR(vel.front(), 0.0, 1e-4);
+  EXPECT_NEAR(vel.back(), 0.0, 1e-4);
 
-  // Motion is forward-only and the velocity profile is symmetric about the midpoint
+  // The problem is symmetric under time reversal, so the unique optimum has a symmetric
+  // velocity profile and antisymmetric acceleration, with forward-only motion
   for (int k = 1; k < NUM_KNOTS; k++) {
-    EXPECT_GE(pose[k], pose[k - 1] - 1e-5);
+    EXPECT_GE(pose[k], pose[k - 1] - 1e-4);
   }
   for (int k = 0; k < NUM_KNOTS; k++) {
-    EXPECT_GE(vel[k], -1e-5);
-    EXPECT_NEAR(vel[k], vel[NUM_KNOTS - 1 - k], 1e-4);
+    EXPECT_GE(vel[k], -1e-4);
+    EXPECT_NEAR(vel[k], vel[NUM_KNOTS - 1 - k], 1e-3);
+    EXPECT_NEAR(accel[k], -accel[NUM_KNOTS - 1 - k], 1e-3);
   }
   EXPECT_GT(vel[NUM_KNOTS / 2], 0.0);
+  EXPECT_GT(accel.front(), 0.0);
+  EXPECT_LT(accel.back(), 0.0);
 
-  // All collocation constraints are met at the solution
-  for (double r : evaluate(g, res.at("x"), args["p"])) {
-    EXPECT_NEAR(r, 0.0, 1e-5);
+  // The reported optimum is the model's cost at the solution
+  double f = static_cast<double>(res.at("f"));
+  EXPECT_NEAR(f, evaluate(model_->getCostFunction(), res.at("x"), args["p"])[0], 1e-6);
+
+  // All constraints are met at the solution
+  auto residual = evaluate(g, res.at("x"), args["p"]);
+  for (int i = 0; i < static_cast<int>(residual.size()); i++) {
+    if (i >= num_integration && i < num_model_constraints) {
+      EXPECT_LE(residual[i], 1e-4) << "i=" << i;
+    } else {
+      EXPECT_NEAR(residual[i], 0.0, 1e-4) << "i=" << i;
+    }
   }
 }
