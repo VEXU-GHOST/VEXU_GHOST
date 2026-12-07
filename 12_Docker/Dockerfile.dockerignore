@@ -4,3 +4,16 @@
 !**/package.xml
 !12_Docker/entrypoint.sh
 !12_Docker/install_ghost_debs.sh
+
+# Exclude colcon output trees (build.sh uses --symlink-install, whose absolute
+# /vexu/... symlinks would otherwise fail manifest copying on rebuilds).
+**/build
+**/build/**
+**/install
+**/install/**
+**/log
+**/log/**
+**/.cache
+**/.cache/**
+**/__pycache__
+**/__pycache__/**

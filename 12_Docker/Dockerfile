@@ -21,7 +21,7 @@ ARG BASE_IMAGE=osrf/ros:humble-desktop-jammy
 FROM ${BASE_IMAGE} AS manifests
 RUN --mount=type=bind,target=/src \
     set -e; mkdir -p /manifests; cd /src; \
-    find . -name package.xml | while IFS= read -r f; do \
+    find . -type f -name package.xml | while IFS= read -r f; do \
       mkdir -p "/manifests/$(dirname "$f")"; \
       cp "$f" "/manifests/$f"; \
     done
