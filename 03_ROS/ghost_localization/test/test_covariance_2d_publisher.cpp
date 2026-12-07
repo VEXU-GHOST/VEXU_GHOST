@@ -34,6 +34,7 @@
 #include <rclcpp/rclcpp.hpp>
 
 #include "ghost_localization/covariance_2d_publisher.hpp"
+#include "ros_test_isolation.hpp"
 
 using ghost_localization::Covariance2DPublisher;
 using namespace std::chrono_literals;
@@ -43,11 +44,9 @@ namespace
 
 void initWithArgs(const std::vector<std::string> & args)
 {
-  std::vector<const char *> argv{"test_covariance_2d_publisher"};
-  for (const auto & a : args) {
-    argv.push_back(a.c_str());
-  }
-  rclcpp::init(static_cast<int>(argv.size()), argv.data());
+  std::vector<std::string> argv{"test_covariance_2d_publisher"};
+  argv.insert(argv.end(), args.begin(), args.end());
+  ghost_localization_test::initIsolatedRos(argv);
 }
 
 bool spinUntil(

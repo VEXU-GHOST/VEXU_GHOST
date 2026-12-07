@@ -52,13 +52,15 @@ inline bool isLaserIndexKept(int laser_index, bool use_skip_range, int skip_min,
   return !use_skip_range || (laser_index < skip_min) || (laser_index > skip_max);
 }
 
-// Raw scan index of the i-th downsampled (predicted) ray.
+// Raw scan index of the i-th downsampled (predicted) ray. Fractional products truncate toward zero.
+// resize_factor must be > 0 (0 maps every ray to index 0).
 inline int predictedRayLaserIndex(std::size_t ray_index, double resize_factor)
 {
   return ray_index * resize_factor;
 }
 
-// Raw scan index rounded down to the start of its resize_factor-sized bucket.
+// Raw scan index rounded down to the start of its resize_factor-sized bucket. resize_factor must
+// be > 0: 0 divides by zero and the inf -> int conversion is undefined behaviour.
 inline int observedRayLaserIndex(std::size_t scan_index, double resize_factor)
 {
   return ((int) (scan_index / resize_factor)) * resize_factor;

@@ -115,11 +115,60 @@ TEST(TestLocalizationUtil, observedRayLaserIndexBucketsToRayStart) {
 
 TEST(TestLocalizationUtil, observedAndPredictedIndicesAgreeOnRayStarts) {
   // A raw scan index that starts a predicted ray buckets to itself, so the predicted and observed
-  // scans apply the same skip range.
-  for (double resize : {1.0, 2.0, 5.0, 10.0}) {
+  // scans apply the same skip range. Holds for integer factors, including ones (3, 7) that do not
+  // divide a 360-ray scan.
+  for (double resize : {1.0, 2.0, 3.0, 5.0, 7.0, 10.0}) {
     for (std::size_t ray = 0; ray < 50; ray++) {
       const int raw = predictedRayLaserIndex(ray, resize);
-      EXPECT_EQ(raw, observedRayLaserIndex(raw, resize));
+      EXPECT_EQ(raw, observedRayLaserIndex(raw, resize)) << resize << " " << ray;
+    }
+  }
+}
+
+TEST(TestLocalizationUtil, observedRayLaserIndexBucketsCoverEveryRawIndex) {
+  // Every raw index falls in the bucket of the last predicted ray that starts at or before it.
+  for (double resize : {1.0, 2.5, 3.0, 7.0, 7.5, 10.0}) {
+    for (std::size_t i = 0; i < 360; i++) {
+      const int bucket = observedRayLaserIndex(i, resize);
+      EXPECT_LE(bucket, static_cast<int>(i)) << resize << " " << i;
+      EXPECT_GT(bucket, static_cast<int>(i) - resize) << resize << " " << i;
+    }
+  }
+}
+
+TEST(TestLocalizationUtil, nonDividingResizeFactorLeavesPartialLastBucket) {
+  // 40 rays / resize 3: the particle filter casts (int)(40 / 3) = 13 rays at raw 0, 3, ..., 36.
+  EXPECT_EQ(36, predictedRayLaserIndex(12, 3.0));
+  for (std::size_t i = 36; i < 39; i++) {
+    EXPECT_EQ(36, observedRayLaserIndex(i, 3.0)) << i;
+  }
+  // Raw index 39 starts a 14th bucket that has no predicted ray.
+  EXPECT_EQ(39, observedRayLaserIndex(39, 3.0));
+  EXPECT_EQ(39, predictedRayLaserIndex(13, 3.0));
+}
+
+TEST(TestLocalizationUtil, fractionalResizeFactorKnownValues) {
+  // Predicted ray starts: (int)(k * 2.5) = 0, 2, 5, 7, 10.
+  const int predicted[] = {0, 2, 5, 7, 10};
+  for (std::size_t k = 0; k < 5; k++) {
+    EXPECT_EQ(predicted[k], predictedRayLaserIndex(k, 2.5)) << k;
+  }
+  // Observed buckets: (int)(floor(i / 2.5) * 2.5).
+  const int observed[] = {0, 0, 0, 2, 2, 5, 5, 5, 7, 7, 10};
+  for (std::size_t i = 0; i < 11; i++) {
+    EXPECT_EQ(observed[i], observedRayLaserIndex(i, 2.5)) << i;
+  }
+}
+
+// BUG: with a fractional resize_factor the observed-scan bucketing disagrees with the predicted ray
+// index, e.g. resize 2.5: predicted ray 1 reads raw index (int)2.5 = 2, but observedRayLaserIndex(2)
+// is 0. With a skip range [2, 4] the particle filter ignores raw 2 while DrawPredictedScan still
+// draws it as an observed point (and the reverse at raw 7 -> bucket 5).
+TEST(TestLocalizationUtil, DISABLED_observedAndPredictedIndicesAgreeForFractionalResizeFactor) {
+  for (double resize : {2.5, 7.5}) {
+    for (std::size_t ray = 0; ray < 50; ray++) {
+      const int raw = predictedRayLaserIndex(ray, resize);
+      EXPECT_EQ(raw, observedRayLaserIndex(raw, resize)) << resize << " " << ray;
     }
   }
 }
@@ -152,23 +201,22 @@ TEST(TestLocalizationUtil, laserPointToWorldRotatesLaserOffsetByRobotYaw) {
 }
 
 TEST(TestLocalizationUtil, laserPointToWorldGeneralPose) {
+  // Robot at (-3, 0.25) facing -y: the (0.1, -0.2) lidar offset becomes (-0.2, -0.1) in the world,
+  // so the lidar sits at (-3.2, 0.15). A sqrt(2) m ray at 135 deg adds (-1, 1).
   const Eigen::Vector2f robot_loc(-3.0, 0.25);
   const Eigen::Vector2f laser_offset(0.1, -0.2);
-  const float robot_angle = -0.8;
-  const float range = 1.7;
-  const float beam = 2.1;
+  const float robot_angle = -M_PI / 2.0;
+  const float range = std::sqrt(2.0);
+  const float beam = 3.0 * M_PI / 4.0;
 
   const Eigen::Vector2f p = laserPointToWorld(range, beam, robot_loc, robot_angle, laser_offset);
-  const double c = std::cos(robot_angle), s = std::sin(robot_angle);
-  const double expected_x = range * std::cos(beam) + robot_loc.x() +
-    c * laser_offset.x() - s * laser_offset.y();
-  const double expected_y = range * std::sin(beam) + robot_loc.y() +
-    s * laser_offset.x() + c * laser_offset.y();
-  EXPECT_NEAR(expected_x, p.x(), 1e-5);
-  EXPECT_NEAR(expected_y, p.y(), 1e-5);
+  EXPECT_NEAR(-4.2, p.x(), 1e-5);
+  EXPECT_NEAR(1.15, p.y(), 1e-5);
 
   // Distance from the lidar position to the point is the range.
   const Eigen::Vector2f lidar = laserPointToWorld(0.0, beam, robot_loc, robot_angle, laser_offset);
+  EXPECT_NEAR(-3.2, lidar.x(), 1e-5);
+  EXPECT_NEAR(0.15, lidar.y(), 1e-5);
   EXPECT_NEAR(range, (p - lidar).norm(), 1e-5);
 }
 

@@ -130,11 +130,15 @@ ament_add_gtest(test_localization_util test/test_localization_util.cpp)
 ament_target_dependencies(test_localization_util nav_msgs Eigen3)
 target_link_libraries(test_localization_util gtest_main)
 
-ament_add_gtest(test_covariance_2d_publisher test/test_covariance_2d_publisher.cpp)
+# Node tests start on their own ROS_DOMAIN_ID (and pick another free one if a concurrent copy holds
+# it, see test/ros_test_isolation.hpp) with localhost-only discovery so they never see other graphs.
+ament_add_gtest(test_covariance_2d_publisher test/test_covariance_2d_publisher.cpp
+  ENV ROS_DOMAIN_ID=141 ROS_LOCALHOST_ONLY=1)
 ament_target_dependencies(test_covariance_2d_publisher nav_msgs rclcpp Eigen3)
 target_link_libraries(test_covariance_2d_publisher gtest_main)
 
-ament_add_gtest(test_ekf_pf_node test/test_ekf_pf_node.cpp)
+ament_add_gtest(test_ekf_pf_node test/test_ekf_pf_node.cpp
+  ENV ROS_DOMAIN_ID=142 ROS_LOCALHOST_ONLY=1)
 ament_target_dependencies(test_ekf_pf_node
   rclcpp
   tf2_ros
