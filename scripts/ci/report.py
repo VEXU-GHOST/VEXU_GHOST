@@ -125,7 +125,7 @@ def main():
         out += ['<details><summary>Lint report (does not block)</summary>', '', lint.strip(), '',
                 '</details>', '']
 
-    out.append('Artifacts (JUnit XML, coverage, logs) are on the workflow run.')
+    out.append('Artifacts (firmware binaries, JUnit XML, coverage, logs) are on the workflow run.')
     with open(args.out, 'w') as f:
         f.write('\n'.join(out) + '\n')
 

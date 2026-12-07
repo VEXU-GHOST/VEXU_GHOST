@@ -160,9 +160,74 @@ jobs:
         with:
           limit-access-to-actor: true
 
+  pros-firmware:
+    name: V5 firmware (${{ matrix.robot }})
+    needs: [changes, image]
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: read
+    strategy:
+      fail-fast: false
+      matrix:
+        robot: [CLYDE, BLINKY]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Init submodules
+        run: git submodule update --init --depth 1 01_Libraries/ghost_estimation/src/shared 09_External/yaml-cpp
+      - uses: ./.github/actions/load-image
+        with:
+          ref: ${{ needs.image.outputs.ref }}
+          artifact: ${{ needs.image.outputs.artifact }}
+          token: ${{ secrets.GITHUB_TOKEN }}
+      - uses: actions/cache@v4
+        with:
+          path: .ccache
+          key: ccache-pros-${{ matrix.robot }}-${{ github.sha }}
+          restore-keys: ccache-pros-${{ matrix.robot }}-
+      - name: Build header generator
+        run: |
+          scripts/ci/run_in_image.sh "${{ needs.image.outputs.ref }}" \
+            'source /opt/ros/humble/setup.bash && PATH=/usr/lib/ccache:$PATH colcon build --packages-up-to ghost_v5_interfaces'
+      - name: Build firmware
+        run: scripts/ci/run_in_image.sh "${{ needs.image.outputs.ref }}" scripts/ci/firmware_pros.sh ${{ matrix.robot }}
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-results-pros-${{ matrix.robot }}
+          path: ci_results/
+
+  sensor-host-firmware:
+    name: Sensor host firmware (RP2040)
+    needs: [changes, image]
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/checkout@v4
+      - name: Init submodules
+        run: |
+          git submodule update --init --depth 1 09_External/pico-sdk
+          git -C 09_External/pico-sdk submodule update --init --depth 1 lib/tinyusb
+      - uses: ./.github/actions/load-image
+        with:
+          ref: ${{ needs.image.outputs.ref }}
+          artifact: ${{ needs.image.outputs.artifact }}
+          token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build firmware
+        run: scripts/ci/run_in_image.sh "${{ needs.image.outputs.ref }}" scripts/ci/firmware_sensor_host.sh
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-results-sensor-host
+          path: ci_results/
+
   report:
     name: Report
-    needs: [changes, image, ros-build]
+    needs: [changes, image, ros-build, pros-firmware, sensor-host-firmware]
     if: ${{ always() && needs.changes.outputs.run == 'true' }}
     runs-on: ubuntu-22.04
     timeout-minutes: 10
@@ -223,7 +288,7 @@ jobs:
 
   ci-ok:
     name: ci-ok
-    needs: [changes, image, ros-build]
+    needs: [changes, image, ros-build, pros-firmware, sensor-host-firmware]
     if: always()
     runs-on: ubuntu-22.04
     timeout-minutes: 5
