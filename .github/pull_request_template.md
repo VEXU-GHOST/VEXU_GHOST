@@ -33,8 +33,7 @@ This is the most important part!
 - Link any relevant documentation
 
 ### Checklist
-- [ ] Confirmed all tests pass on a clean build
+- [ ] CI is green (`ci-ok`), or failures are explained above
 - [ ] Added reviewers in Github
-- [ ] Posted PR Summary to Discord PR's Channel
 - [ ] Ran uncrustify on any modified C++ files
 - [ ] Ran Colcon Lint for any modified CMakeLists.txt or Package.xml
