@@ -87,7 +87,8 @@ TEST_F(TankTreeTest, MissingFileThrows) {
 }
 
 // BUG: TankTree::init_tree registers IntakeCmd under the "IsHanging" ID, so any tree using
-// IsHanging with its real ports (test_duration, threshold) fails to load.
+// IsHanging with its real ports (test_duration, threshold) fails to load. (The real IsHanging
+// class is abstract - it lacks an onHalted() override - so it cannot be registered as-is.)
 TEST_F(TankTreeTest, DISABLED_IsHangingRegisteredAsIsHangingNode) {
   auto tree = makeTree(writeTree("hanging", "<IsHanging test_duration=\"1.0\" threshold=\"0.5\"/>"));
   EXPECT_NO_THROW(tree->init_tree());

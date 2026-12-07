@@ -7,6 +7,17 @@
 using ghost_tank_test::ScriptedChild;
 using ghost_tank_test::TankTestFixture;
 
+// BUG: ghost_tank::IsHanging does not override StatefulActionNode::onHalted(), so the class is
+// abstract and cannot be instantiated or registered. This test-only subclass supplies a no-op
+// onHalted() so the node's own onStart()/onRunning()/ekfCallback() logic can be exercised.
+class ConcreteIsHanging : public ghost_tank::IsHanging
+{
+public:
+  using ghost_tank::IsHanging::IsHanging;
+
+  void onHalted() override {}
+};
+
 class BTControlNodeTest : public TankTestFixture
 {
 public:
@@ -19,6 +30,31 @@ public:
     factory_.registerNodeType<ghost_tank::NeutralStakeCmd>("NeutralStakeCmd");
     factory_.registerNodeType<ghost_tank::DistanceThreshold>("DistanceThreshold");
     factory_.registerNodeType<ghost_tank::GoalDetected>("GoalDetected");
+    factory_.registerNodeType<ghost_tank::GoalRushDetected>("GoalRushDetected");
+    factory_.registerNodeType<ConcreteIsHanging>("IsHanging");
+  }
+
+  static ghost_msgs::msg::DistanceSensorState::SharedPtr distance(int mm, int status = 0)
+  {
+    auto msg = std::make_shared<ghost_msgs::msg::DistanceSensorState>();
+    msg->distance_mm = mm;
+    msg->range_status = status;
+    return msg;
+  }
+
+  static std_msgs::msg::Float32::SharedPtr prox(float value)
+  {
+    auto msg = std::make_shared<std_msgs::msg::Float32>();
+    msg->data = value;
+    return msg;
+  }
+
+  static nav_msgs::msg::Odometry::SharedPtr angularTwist(double x, double y)
+  {
+    auto msg = std::make_shared<nav_msgs::msg::Odometry>();
+    msg->twist.twist.angular.x = x;
+    msg->twist.twist.angular.y = y;
+    return msg;
   }
 
   void setTime(double seconds)
@@ -147,5 +183,177 @@ TEST_F(BTControlNodeTest, DistanceThresholdFailsWithoutReading) {
 
 TEST_F(BTControlNodeTest, GoalDetectedFailsWithoutReading) {
   auto tree = createTree("<GoalDetected threshold=\"0.5\"/>");
+  EXPECT_EQ(tree.tickExactlyOnce(), BT::NodeStatus::FAILURE);
+}
+
+TEST_F(BTControlNodeTest, DistanceThresholdInRangeSucceeds) {
+  auto tree = createTree("<DistanceThreshold sensor_name=\"left\" min_mm=\"100\" max_mm=\"200\"/>");
+  // The first tick binds the subscription; readings delivered afterwards are used.
+  EXPECT_EQ(tree.tickExactlyOnce(), BT::NodeStatus::FAILURE);
+  auto * node = findNode<ghost_tank::DistanceThreshold>(tree);
+  ASSERT_NE(node, nullptr);
+  node->distanceUpdate(distance(150));
+  EXPECT_EQ(tree.tickExactlyOnce(), BT::NodeStatus::SUCCESS);
+  EXPECT_EQ(tree.tickExactlyOnce(), BT::NodeStatus::SUCCESS);
+}
+
+TEST_F(BTControlNodeTest, DistanceThresholdBoundsAreInclusive) {
+  auto tree = createTree("<DistanceThreshold sensor_name=\"left\" min_mm=\"100\" max_mm=\"200\"/>");
+  EXPECT_EQ(tree.tickExactlyOnce(), BT::NodeStatus::FAILURE);
+  auto * node = findNode<ghost_tank::DistanceThreshold>(tree);
+  ASSERT_NE(node, nullptr);
+  node->distanceUpdate(distance(100));
+  EXPECT_EQ(tree.tickExactlyOnce(), BT::NodeStatus::SUCCESS);
+  node->distanceUpdate(distance(200));
+  EXPECT_EQ(tree.tickExactlyOnce(), BT::NodeStatus::SUCCESS);
+  node->distanceUpdate(distance(99));
+  EXPECT_EQ(tree.tickExactlyOnce(), BT::NodeStatus::FAILURE);
+  node->distanceUpdate(distance(201));
+  EXPECT_EQ(tree.tickExactlyOnce(), BT::NodeStatus::FAILURE);
+}
+
+TEST_F(BTControlNodeTest, DistanceThresholdOutOfRangeFails) {
+  auto tree = createTree("<DistanceThreshold sensor_name=\"left\" min_mm=\"100\" max_mm=\"200\"/>");
+  EXPECT_EQ(tree.tickExactlyOnce(), BT::NodeStatus::FAILURE);
+  auto * node = findNode<ghost_tank::DistanceThreshold>(tree);
+  ASSERT_NE(node, nullptr);
+  node->distanceUpdate(distance(0));
+  EXPECT_EQ(tree.tickExactlyOnce(), BT::NodeStatus::FAILURE);
+  node->distanceUpdate(distance(8000));
+  EXPECT_EQ(tree.tickExactlyOnce(), BT::NodeStatus::FAILURE);
+}
+
+TEST_F(BTControlNodeTest, DistanceThresholdInvalidRangeStatusFails) {
+  auto tree = createTree("<DistanceThreshold sensor_name=\"left\" min_mm=\"100\" max_mm=\"200\"/>");
+  EXPECT_EQ(tree.tickExactlyOnce(), BT::NodeStatus::FAILURE);
+  auto * node = findNode<ghost_tank::DistanceThreshold>(tree);
+  ASSERT_NE(node, nullptr);
+  node->distanceUpdate(distance(150, 2));
+  EXPECT_EQ(tree.tickExactlyOnce(), BT::NodeStatus::FAILURE);
+  node->distanceUpdate(distance(150, 0));
+  EXPECT_EQ(tree.tickExactlyOnce(), BT::NodeStatus::SUCCESS);
+}
+
+TEST_F(BTControlNodeTest, DistanceThresholdSensorChangeDiscardsOldReading) {
+  blackboard_->set<std::string>("sensor", "left");
+  auto tree = createTree("<DistanceThreshold sensor_name=\"{sensor}\" min_mm=\"100\" max_mm=\"200\"/>");
+  EXPECT_EQ(tree.tickExactlyOnce(), BT::NodeStatus::FAILURE);
+  auto * node = findNode<ghost_tank::DistanceThreshold>(tree);
+  ASSERT_NE(node, nullptr);
+  node->distanceUpdate(distance(150));
+  EXPECT_EQ(tree.tickExactlyOnce(), BT::NodeStatus::SUCCESS);
+  blackboard_->set<std::string>("sensor", "right");
+  EXPECT_EQ(tree.tickExactlyOnce(), BT::NodeStatus::FAILURE);
+  node->distanceUpdate(distance(150));
+  EXPECT_EQ(tree.tickExactlyOnce(), BT::NodeStatus::SUCCESS);
+}
+
+TEST_F(BTControlNodeTest, GoalDetectedComparesProximityStrictlyAboveThreshold) {
+  auto tree = createTree("<GoalDetected threshold=\"0.5\"/>");
+  auto * node = findNode<ghost_tank::GoalDetected>(tree);
+  ASSERT_NE(node, nullptr);
+  node->proxUpdate(prox(0.6f));
+  EXPECT_EQ(tree.tickExactlyOnce(), BT::NodeStatus::SUCCESS);
+  node->proxUpdate(prox(0.5f));
+  EXPECT_EQ(tree.tickExactlyOnce(), BT::NodeStatus::FAILURE);
+  node->proxUpdate(prox(0.1f));
+  EXPECT_EQ(tree.tickExactlyOnce(), BT::NodeStatus::FAILURE);
+  // Mirroring does not affect the single goal clamp sensor.
+  blackboard_->set<bool>("mirrored", true);
+  node->proxUpdate(prox(0.9f));
+  EXPECT_EQ(tree.tickExactlyOnce(), BT::NodeStatus::SUCCESS);
+}
+
+TEST_F(BTControlNodeTest, GoalRushDetectedFailsWithoutReading) {
+  auto tree = createTree("<GoalRushDetected threshold=\"0.5\"/>");
+  EXPECT_EQ(tree.tickExactlyOnce(), BT::NodeStatus::FAILURE);
+  blackboard_->set<bool>("mirrored", true);
+  EXPECT_EQ(tree.tickExactlyOnce(), BT::NodeStatus::FAILURE);
+}
+
+TEST_F(BTControlNodeTest, GoalRushDetectedUsesRightSensorUnmirrored) {
+  auto tree = createTree("<GoalRushDetected threshold=\"0.5\"/>");
+  auto * node = findNode<ghost_tank::GoalRushDetected>(tree);
+  ASSERT_NE(node, nullptr);
+  node->proxUpdate(prox(0.9f), false);
+  EXPECT_EQ(tree.tickExactlyOnce(), BT::NodeStatus::FAILURE);
+  node->proxUpdate(prox(0.9f), true);
+  EXPECT_EQ(tree.tickExactlyOnce(), BT::NodeStatus::SUCCESS);
+  node->proxUpdate(prox(0.5f), true);
+  EXPECT_EQ(tree.tickExactlyOnce(), BT::NodeStatus::FAILURE);
+}
+
+TEST_F(BTControlNodeTest, GoalRushDetectedUsesLeftSensorMirrored) {
+  blackboard_->set<bool>("mirrored", true);
+  auto tree = createTree("<GoalRushDetected threshold=\"0.5\"/>");
+  auto * node = findNode<ghost_tank::GoalRushDetected>(tree);
+  ASSERT_NE(node, nullptr);
+  node->proxUpdate(prox(0.9f), true);
+  EXPECT_EQ(tree.tickExactlyOnce(), BT::NodeStatus::FAILURE);
+  node->proxUpdate(prox(0.9f), false);
+  EXPECT_EQ(tree.tickExactlyOnce(), BT::NodeStatus::SUCCESS);
+  node->proxUpdate(prox(0.2f), false);
+  EXPECT_EQ(tree.tickExactlyOnce(), BT::NodeStatus::FAILURE);
+}
+
+TEST_F(BTControlNodeTest, IsHangingRunsUntilTestDurationElapses) {
+  auto tree = createTree("<IsHanging test_duration=\"1000\" threshold=\"0.5\"/>");
+  auto * node = findNode<ghost_tank::IsHanging>(tree);
+  ASSERT_NE(node, nullptr);
+  EXPECT_EQ(tree.tickExactlyOnce(), BT::NodeStatus::RUNNING);
+  node->ekfCallback(angularTwist(1.0, 0.0));
+  EXPECT_EQ(tree.tickExactlyOnce(), BT::NodeStatus::RUNNING);
+}
+
+TEST_F(BTControlNodeTest, IsHangingFailsWithoutTilt) {
+  auto tree = createTree("<IsHanging test_duration=\"0\" threshold=\"0.5\"/>");
+  auto * node = findNode<ghost_tank::IsHanging>(tree);
+  ASSERT_NE(node, nullptr);
+  // At (not above) the threshold on both axes.
+  node->ekfCallback(angularTwist(0.5, 0.5));
+  EXPECT_EQ(tree.tickExactlyOnce(), BT::NodeStatus::RUNNING);
+  EXPECT_EQ(tree.tickExactlyOnce(), BT::NodeStatus::FAILURE);
+}
+
+TEST_F(BTControlNodeTest, IsHangingDetectsRollAboveThreshold) {
+  auto tree = createTree("<IsHanging test_duration=\"0\" threshold=\"0.5\"/>");
+  auto * node = findNode<ghost_tank::IsHanging>(tree);
+  ASSERT_NE(node, nullptr);
+  EXPECT_EQ(tree.tickExactlyOnce(), BT::NodeStatus::RUNNING);
+  node->ekfCallback(angularTwist(0.51, 0.0));
+  EXPECT_EQ(tree.tickExactlyOnce(), BT::NodeStatus::SUCCESS);
+}
+
+TEST_F(BTControlNodeTest, IsHangingDetectsPitchAboveThresholdAndLatches) {
+  auto tree = createTree("<IsHanging test_duration=\"0\" threshold=\"0.5\"/>");
+  auto * node = findNode<ghost_tank::IsHanging>(tree);
+  ASSERT_NE(node, nullptr);
+  node->ekfCallback(angularTwist(0.0, 0.8));
+  node->ekfCallback(angularTwist(0.0, 0.0));  // A later calm reading does not clear it.
+  EXPECT_EQ(tree.tickExactlyOnce(), BT::NodeStatus::RUNNING);
+  EXPECT_EQ(tree.tickExactlyOnce(), BT::NodeStatus::SUCCESS);
+}
+
+// BUG: IsHanging::ekfCallback compares the signed angular rates against the threshold, so tilting
+// in the negative roll/pitch direction is never detected.
+TEST_F(BTControlNodeTest, DISABLED_IsHangingDetectsNegativeTilt) {
+  auto tree = createTree("<IsHanging test_duration=\"0\" threshold=\"0.5\"/>");
+  auto * node = findNode<ghost_tank::IsHanging>(tree);
+  ASSERT_NE(node, nullptr);
+  node->ekfCallback(angularTwist(-1.0, -1.0));
+  EXPECT_EQ(tree.tickExactlyOnce(), BT::NodeStatus::RUNNING);
+  EXPECT_EQ(tree.tickExactlyOnce(), BT::NodeStatus::SUCCESS);
+}
+
+// BUG: IsHanging never resets hanging_ in onStart(), so once it has latched, every later run of
+// the node reports SUCCESS regardless of the readings during that run.
+TEST_F(BTControlNodeTest, DISABLED_IsHangingResetsBetweenRuns) {
+  auto tree = createTree("<IsHanging test_duration=\"0\" threshold=\"0.5\"/>");
+  auto * node = findNode<ghost_tank::IsHanging>(tree);
+  ASSERT_NE(node, nullptr);
+  node->ekfCallback(angularTwist(1.0, 0.0));
+  EXPECT_EQ(tree.tickExactlyOnce(), BT::NodeStatus::RUNNING);
+  EXPECT_EQ(tree.tickExactlyOnce(), BT::NodeStatus::SUCCESS);
+  EXPECT_EQ(tree.tickExactlyOnce(), BT::NodeStatus::RUNNING);
   EXPECT_EQ(tree.tickExactlyOnce(), BT::NodeStatus::FAILURE);
 }

@@ -5,6 +5,8 @@
 #include <vector>
 
 #include "behaviortree_cpp/bt_factory.h"
+#include "ghost_control/pid_controller.hpp"
+#include "ghost_tank/control/trajectory.hpp"
 #include "ghost_tank/tank_model.hpp"
 #include "ghost_v5_interfaces/devices/device_config_map.hpp"
 #include "ghost_v5_interfaces/devices/motor_device_interface.hpp"
@@ -98,6 +100,14 @@ public:
     blackboard_->set<double>("auton_time_elapsed", 0.0);
     blackboard_->set<bool>("mirrored", false);
 
+    tank_trajectory_ptr_ = std::make_shared<ghost_tank::motion_planning::Trajectory>();
+    blackboard_->set("tank_trajectory_ptr", tank_trajectory_ptr_);
+
+    ghost_control::PIDConfig arc_turn_config;
+    arc_turn_config.kp = kArcTurnKp;
+    arc_turn_controller_ptr_ = std::make_shared<ghost_control::PIDController>(arc_turn_config);
+    blackboard_->set("arc_turn_controller_ptr", arc_turn_controller_ptr_);
+
     ScriptedChild::next_status = BT::NodeStatus::SUCCESS;
     ScriptedChild::ticks = 0;
     ScriptedChild::halts = 0;
@@ -109,6 +119,20 @@ public:
     return factory_.createTreeFromText(
       "<root BTCPP_format=\"4\"><BehaviorTree ID=\"Main\">" + body + "</BehaviorTree></root>",
       blackboard_);
+  }
+
+  // Returns the first node of type NodeT in the tree, so tests can drive its public callbacks.
+  template<typename NodeT>
+  NodeT * findNode(BT::Tree & tree)
+  {
+    for (const auto & subtree : tree.subtrees) {
+      for (const auto & node : subtree->nodes) {
+        if (auto * typed = dynamic_cast<NodeT *>(node.get())) {
+          return typed;
+        }
+      }
+    }
+    return nullptr;
   }
 
   template<typename T>
@@ -146,11 +170,16 @@ public:
     }
   }
 
+  // Proportional-only gain of the arc_turn_controller_ptr shared by the turning BT nodes.
+  static constexpr double kArcTurnKp = 0.5;
+
 protected:
   std::shared_ptr<rclcpp::Node> node_ptr_;
   std::shared_ptr<ghost_v5_interfaces::RobotHardwareInterface> rhi_ptr_;
   ghost_tank::TankConfig tank_config_;
   std::shared_ptr<ghost_tank::TankModel> tank_model_ptr_;
+  std::shared_ptr<ghost_tank::motion_planning::Trajectory> tank_trajectory_ptr_;
+  std::shared_ptr<ghost_control::PIDController> arc_turn_controller_ptr_;
   BT::Blackboard::Ptr blackboard_;
   BT::BehaviorTreeFactory factory_;
 };
