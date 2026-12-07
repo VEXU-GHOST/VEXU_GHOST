@@ -9,6 +9,9 @@ The image bakes in Ghost `.deb` libraries (CasADi, BT.CPP, …) and a `rosdep in
 ## Prerequisites
 
 - Docker (Docker Desktop on Mac/Windows, or Docker Engine on Linux).
+  - **Windows:** Enable Docker Desktop's **WSL 2 integration** and clone inside your WSL Linux filesystem (not `C:\`, which is ~12× slower and marks submodules dirty due to CRLF) with `git clone -c core.autocrlf=input <url> VEXU_GHOST`.
+  - **macOS (Apple Silicon):** Enable **Use Rosetta for x86_64/amd64 emulation** in Docker Desktop settings for much faster builds and runs under the default `linux/amd64` platform.
+- Ensure `~/.gitconfig` exists on the host (`touch ~/.gitconfig` if you haven't configured git yet — Compose bind-mounts it read-only with `create_host_path: false`).
 - On the **host**, clone the repo and initialize submodules (SSH keys or HTTPS must work on the host):
 
 ```bash
@@ -103,7 +106,7 @@ Colcon writes to `build/`, `install/`, `log/` in your repo (bind-mounted). Files
 Do **not** pipe `ros2 pkg list` into `head`: when `head` closes the pipe early, `ros2` can exit with `BrokenPipeError` even though sourcing worked.
 
 ```bash
-docker compose exec vexu bash -lc 'ros2 pkg prefix ghost_msgs && echo OK'
+docker compose exec vexu bash -ic 'ros2 pkg prefix ghost_msgs && echo OK'
 ```
 
 The entrypoint already sources `install/setup.bash` if it exists. `VEXU_IN_DOCKER` is set in the image and skips `systemctl`/`pkill` hooks meant for the physical robot PC.
@@ -140,9 +143,9 @@ docker compose exec vexu bash
 
 The compose file already bind-mounts `/tmp/.X11-unix` and forwards `DISPLAY`. On Ubuntu 22.04+ with GNOME (Wayland), your `DISPLAY=:0` actually points at XWayland — Qt apps use Wayland directly, Ogre-based ones (RViz) use XWayland. For GPU-accelerated rendering (Linux only), uncomment the `/dev/dri` devices block in `docker-compose.yml` and set `LIBGL_ALWAYS_SOFTWARE=0` in `.env`.
 
-On macOS you can also use [XQuartz](https://www.xquartz.org/) directly instead of noVNC.
+On macOS you can also use [XQuartz](https://www.xquartz.org/) directly instead of noVNC by setting `VEXU_DISPLAY=host.docker.internal:0` in `.env` (with "Allow connections from network clients" enabled in XQuartz and `xhost +localhost`).
 
-Apple Silicon containers report `aarch64`; the stock `build.sh` skips the simulator packages on that architecture (same as Jetson). Use an x86_64 Linux machine or VM for full Gazebo-in-Docker if you need it.
+Under the default `linux/amd64` platform, Apple Silicon containers report `x86_64` (running via Rosetta), so the full simulator packages build normally. If you opt into native `VEXU_PLATFORM=linux/arm64` (e.g. on Jetson Orin Nano), containers report `aarch64` and `build.sh` skips the simulator packages automatically.
 
 ## PROS / V5 upload
 
@@ -166,12 +169,14 @@ A short tour of what `docker compose build` and `docker compose up -d` actually 
 
 ### Image build ([Dockerfile](Dockerfile))
 
-1. **Base:** `osrf/ros:humble-desktop-jammy` — Ubuntu 22.04 with ROS 2 Humble desktop pre-installed.
-2. **System packages + Python (one RUN layer):** apt installs toolchain (gcc, cmake, gdb), ROS/colcon tooling, and the deps that later stages need (gfortran-10, liblapack-dev, swig, …); pip installs `pros-cli==3.5.6`, `piper-tts`, `colcon-lint`; `rosdep init` runs once. Apt lists are kept through to the final rosdep install so `apt-get update` runs exactly once per build.
-3. **Ghost `.deb` packages** ([install_ghost_debs.sh](install_ghost_debs.sh)): downloads prebuilt CasADi, IPOPT, MUMPS, BT.CPP, rplidar, etc. from the `ghost_dependencies` GitHub repo and `dpkg -i`s them. Run with `VEXU_SKIP_APT=1` to skip the script's own apt refresh (the one from step 2 is still fresh).
-4. **`rosdep install` on a snapshot of the workspace:** the full repo is `COPY`'d to `/vexu` just so rosdep can read every `package.xml`. Bind-mount at runtime replaces `/vexu` anyway, so the snapshot is throwaway. Code edits re-run this step; it's fast because apt packages are already installed.
-5. **Shell env setup:** writes `/etc/profile.d/vexu-ros.sh` and sources it from `/etc/bash.bashrc` so every `docker compose exec vexu bash` has `ros2`, `colcon`, and the workspace overlay on PATH automatically. (The ENTRYPOINT sources the same env for `CMD`-invoked shells; exec shells bypass ENTRYPOINT, hence the bashrc hook.)
-6. **Entrypoint** ([entrypoint.sh](entrypoint.sh)): sources `/opt/ros/humble/setup.bash`, then sources `$VEXU_HOME/install/setup.bash` if it exists, then `exec "$@"`.
+1. **Base:** `ARG BASE_IMAGE=osrf/ros:humble-desktop-jammy` — Ubuntu 22.04 with ROS 2 Humble desktop pre-installed (amd64). For native `arm64` / NVIDIA Jetson Orin Nano builds, set `VEXU_PLATFORM=linux/arm64`, `VEXU_BASE_IMAGE=ros:humble-ros-base-jammy`, and `VEXU_DISPLAY=:0` in `.env`, then start only the dev container with `docker compose up -d vexu` (the bundled `novnc` image is amd64-only; L4T JetPack base images are untested because they do not ship ROS 2 Humble apt packages).
+2. **Build context ([Dockerfile.dockerignore](Dockerfile.dockerignore)):** whitelists only `package.xml` manifests and `12_Docker/{entrypoint.sh,install_ghost_debs.sh}` (~3 KB instead of sending `.git/` and source trees). A lightweight `manifests` stage extracts `package.xml` files via a BuildKit bind mount.
+3. **System packages + Python (separate cached layers):** apt installs toolchain (gcc, cmake, gdb), ROS/colcon tooling, and runtime deps (`libgfortran5`, `liblapack-dev`, `swig`, …) using BuildKit cache mounts for `/var/cache/apt` and `/var/lib/apt/lists` (zero apt-list bloat in image layers). Python tooling (`pros-cli==3.5.6`, `piper-tts==1.2.0`, `colcon-lint`, `setuptools==61`) installs in its own cached layer so pip changes don't re-run apt.
+4. **Ghost `.deb` packages** ([install_ghost_debs.sh](install_ghost_debs.sh)): downloads all 8 prebuilt `.deb`s (CasADi, IPOPT, MUMPS, BT.CPP, rplidar, etc.) for the container's architecture (`amd64` or `arm64`) in parallel into a temp dir and installs them in a single `apt-get install --no-install-recommends` call.
+5. **Batched `rosdep install`:** bind-mounts the `manifests` stage (keeping `/vexu` clean in the image layer and keying cache on `package.xml` content) and installs all resolved packages in one `apt-get install --no-install-recommends` pass. On `arm64`, Gazebo keys are skipped automatically (matching `scripts/build.sh`).
+6. **Shell env + Entrypoint** ([entrypoint.sh](entrypoint.sh), [bashrc](bashrc)): appends a hook to `/etc/bash.bashrc` that sources `/vexu/12_Docker/bashrc` (bind-mounted, so edits apply to new `docker compose exec` shells without a rebuild). The entrypoint sources `/opt/ros/humble/setup.bash`, then `$VEXU_HOME/${VEXU_COLCON_INSTALL_BASE:-install}/setup.bash` if it exists, then `exec "$@"`.
+
+> **Faster layer export (optional):** On hosts using the containerd image store (Docker Desktop / Docker Engine 29+), `docker buildx build -f 12_Docker/Dockerfile --output type=image,name=vexu-ghost-vexu,compression=zstd .` compresses layers with zstd (~3–4x faster than gzip).
 
 ### Runtime ([../docker-compose.yml](../docker-compose.yml))
 
@@ -193,3 +198,4 @@ A short tour of what `docker compose build` and `docker compose up -d` actually 
 
 - `ROS_LOCALHOST_ONLY=0` — multi-host ROS 2 discovery on the LAN (default is localhost-only).
 - `VEXU_COLCON_BUILD_BASE=build-docker` (plus `INSTALL`/`LOG`) — redirect container colcon outputs to separate dirs if you also do native builds on the same checkout.
+- `VEXU_CONTAINER_NAME` / `VEXU_NOVNC_CONTAINER_NAME` — override container names when running multiple checkouts side by side.
