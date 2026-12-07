@@ -35,7 +35,7 @@ services:
       dockerfile: 12_Docker/Dockerfile
       args:
         BASE_IMAGE: ${VEXU_BASE_IMAGE:-osrf/ros:humble-desktop-jammy}
-    container_name: vexu-ghost
+    container_name: ${VEXU_CONTAINER_NAME:-vexu-ghost}
     # Many hosts give containers broken DNS; rosdep needs raw.githubusercontent.com.
     dns:
       - 8.8.8.8
@@ -50,8 +50,15 @@ services:
       # Persist Claude Code settings/secrets in the conventional home path.
       - vexu-claude:/home/vscode/.claude
       # Reuse host git identity/keys inside the container (read-only).
+      # create_host_path: false prevents Docker from creating a ~/.gitconfig directory
+      # if the host file doesn't exist yet (run `touch ~/.gitconfig` on the host first).
       - ~/.ssh:/root/.ssh:ro
-      - ~/.gitconfig:/root/.gitconfig:ro
+      - type: bind
+        source: ~/.gitconfig
+        target: /root/.gitconfig
+        read_only: true
+        bind:
+          create_host_path: false
       # X11 socket for XWayland / native X11. Harmless no-op on macOS/Windows.
       - /tmp/.X11-unix:/tmp/.X11-unix
       # Wayland socket (Ubuntu 22.04+ hosts). Sentinel default keeps /tmp intact when
@@ -100,7 +107,7 @@ services:
   # X server can skip it by running `docker compose up -d vexu` instead of `up -d`.
   novnc:
     image: theasp/novnc:latest
-    container_name: vexu-novnc
+    container_name: ${VEXU_NOVNC_CONTAINER_NAME:-vexu-novnc}
     environment:
       - DISPLAY_WIDTH=1600
       - DISPLAY_HEIGHT=968

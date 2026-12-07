@@ -55,6 +55,7 @@ RUN --mount=type=cache,id=apt-cache-${TARGETARCH},target=/var/cache/apt,sharing=
     --mount=type=cache,id=apt-lists-${TARGETARCH},target=/var/lib/apt/lists,sharing=locked \
     apt-get update && apt-get install -y --no-install-recommends \
       git \
+      git-lfs \
       curl \
       wget \
       ca-certificates \
@@ -133,8 +134,10 @@ RUN --mount=type=bind,from=manifests,source=/manifests,target=/tmp/manifests \
     pkgs=$(rosdep install --from-paths /tmp/manifests --ignore-src -r -y --simulate ${SKIP_KEYS} \
       | sed -n 's/^ *apt-get install -y //p'); \
     if [ -n "$pkgs" ]; then \
-      apt-get install -y --no-install-recommends $pkgs || \
+      apt-get install -y --no-install-recommends $pkgs || { \
+        echo "WARNING: batched rosdep apt-get install failed; falling back to rosdep install (re-enables Recommends)" >&2; \
         rosdep install --from-paths /tmp/manifests --ignore-src -r -y ${SKIP_KEYS}; \
+      }; \
     fi; \
     rm -f /etc/apt/apt.conf.d/keep-cache && \
     if [ -f /etc/apt/apt.conf.d/docker-clean.disabled ]; then \
