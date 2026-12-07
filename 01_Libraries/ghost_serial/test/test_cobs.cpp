@@ -294,6 +294,26 @@ TEST_F(TestCOBS, testCOBSDecodeEmptyAndDelimiterOnly) {
   EXPECT_EQ(decoded[0], 0xAA);
 }
 
+TEST_F(TestCOBS, testCOBSDecodeStopsAtDelimiterCodeByte) {
+  // Delimiter code byte (0x00) at a block boundary must stop decoding even when
+  // additional bytes follow in the buffer (e.g. back-to-back framed packets).
+  const uint8_t two_frames[] = {0x02, 'a', 0x00, 0x02, 'b'};
+  uint8_t decoded[8] = {0xAA, 0xAA, 0xAA, 0xAA, 0xAA, 0xAA, 0xAA, 0xAA};
+
+  size_t decoded_len = COBS::cobsDecode(two_frames, sizeof(two_frames), decoded);
+  ASSERT_EQ(decoded_len, 2u);
+  EXPECT_EQ(decoded[0], 'a');
+  EXPECT_EQ(decoded[1], 0x00);
+  EXPECT_EQ(decoded[2], 0xAA);
+
+  // Leading delimiter followed by more bytes must stop immediately with 0 decoded bytes.
+  const uint8_t leading_delim[] = {0x00, 0x02, 'a'};
+  uint8_t decoded2[4] = {0xBB, 0xBB, 0xBB, 0xBB};
+
+  EXPECT_EQ(COBS::cobsDecode(leading_delim, sizeof(leading_delim), decoded2), 0u);
+  EXPECT_EQ(decoded2[0], 0xBB);
+}
+
 TEST_F(TestCOBS, testCOBSDecodeTruncatedBlock) {
   // Code byte 0x0A claims 9 data bytes follow, but only 2 are provided.
   const uint8_t truncated[] = {0x0A, 'a', 'b'};
