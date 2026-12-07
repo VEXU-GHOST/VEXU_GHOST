@@ -88,11 +88,16 @@ RUN --mount=type=cache,id=apt-cache-${TARGETARCH},target=/var/cache/apt,sharing=
     (rosdep init || true)
 
 # Python tooling in its own layer so pip pin changes don't re-run apt.
+# Pin numpy<2 (piper-tts -> onnxruntime otherwise installs numpy 2.x, breaking
+# apt-installed cv2/matplotlib/cv_bridge) and sentry-sdk<2 (pros-cli 3.5.6
+# imports configure_scope, removed in sentry-sdk 2.x).
 RUN --mount=type=cache,id=pip-${TARGETARCH},target=/root/.cache/pip \
     pip3 install --upgrade pip && \
     pip3 install \
       colcon-lint \
       setuptools==61 \
+      "numpy<2" \
+      "sentry-sdk<2" \
       piper-tts==1.2.0 \
       "pros-cli==${PROS_CLI_VERSION}"
 
