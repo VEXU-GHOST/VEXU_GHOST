@@ -48,7 +48,7 @@ chmod 755 "$tmp"
 chmod 644 "$tmp"/*.deb
 
 echo "Installing Ghost .deb packages..."
-apt-get install -y --no-install-recommends "$tmp"/ghost-*-"${arch}".deb
+apt-get install -y --no-install-recommends --reinstall "$tmp"/ghost-*-"${arch}".deb
 
 # Do not delete /var/lib/apt/lists/* here: rosdep runs apt-get install next and needs the index.
 if [ -z "${VEXU_SKIP_APT:-}" ]; then
