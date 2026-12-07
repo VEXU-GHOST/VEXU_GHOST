@@ -40,6 +40,7 @@ find_package(ament_cmake REQUIRED)
 add_executable(gpio_expander
   src/PCF8575.cpp
   src/gpio_expander.cpp
+  src/gpio_expander_main.cpp
   #src/tcs_color_sensor.cpp
 )
 ament_target_dependencies(gpio_expander
@@ -66,6 +67,23 @@ if(BUILD_TESTING)
   # a copyright and license is added to all source files
   set(ament_cmake_cpplint_FOUND TRUE)
   ament_lint_auto_find_test_dependencies()
+
+  # Hardware-free: the I2C bus is a regular file holding recorded PCF8575 bytes, and the
+  # tests interpose ioctl() so I2C_SLAVE succeeds on it.
+  find_package(ament_cmake_gtest REQUIRED)
+  ament_add_gtest(test_pcf8575
+    test/test_pcf8575.cpp
+    src/PCF8575.cpp
+  )
+  target_link_libraries(test_pcf8575 gtest_main)
+
+  ament_add_gtest(test_gpio_expander
+    test/test_gpio_expander.cpp
+    src/PCF8575.cpp
+    src/gpio_expander.cpp
+  )
+  ament_target_dependencies(test_gpio_expander ${DEPENDENCIES})
+  target_link_libraries(test_gpio_expander gtest_main)
 endif()
 
 ament_package()
