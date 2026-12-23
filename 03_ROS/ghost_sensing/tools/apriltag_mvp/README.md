@@ -1,6 +1,6 @@
 # ROS 2 AprilTag MVP on Windows with WSL 2
 
-This MVP runs the **upstream `apriltag_ros` detector on ROS 2 Humble**, using the same ROS nodes intended for the Jetson:
+This MVP runs the **upstream `apriltag_ros` detector on ROS 2 Humble**, using a RealSense D435 and the same ROS nodes intended for the Jetson:
 
 ```text
 D435 -> realsense2_camera -> image_proc/rectify_node -> apriltag_ros/apriltag_node
@@ -12,7 +12,7 @@ The launch and configuration live in [`launch/apriltag.launch.py`](../../launch/
 
 This estimates tags relative to the camera, not the robot's field position. It does not start robot control or feed the EKF. The D435 uses RGB only here; it has no IMU. Camera mounting TF and surveyed field landmarks are needed later for robot localization.
 
-**Progress as of November 28, 2026:** the D435 streamed in Ubuntu 22.04 on WSL 2, and the team reports that the live stack returned the correct AprilTag ID during a test a few weeks earlier. Detection has therefore been demonstrated by operator report. The ID, image, and pose comparison were not retained in this repository, so measured pose accuracy still needs documenting. This does not yet validate robot localization or Jetson deployment. See the [session record](#validation-status-and-session-record) for evidence and remaining work.
+**Progress as of December 23, 2026:** the D435 streamed through the local WSL/ROS stack, and a Foxglove session showed a live camera image, two `Circle21h7` detections in the same message, and separate CAD meshes at their respective tag poses. The operator confirmed that the corrected overlay tracks both tags while they move. This establishes simultaneous detection and visualization for the local MVP. Camera-to-tag distance accuracy, timing, robot localization, and Jetson deployment remain to be validated. See the [session record](#validation-status-and-session-record).
 
 ## Scope and deployment handoff
 
@@ -34,10 +34,10 @@ These manifests define a repeatable installation procedure, **not an exact depen
 
 ## Accessing this checkout from WSL
 
-A WSL distribution belongs to the computer, not to a particular terminal. From PowerShell, enter Ubuntu 22.04 at the existing Windows checkout:
+A WSL distribution belongs to the computer, not to a particular terminal. Open PowerShell in your own repository checkout, then enter Ubuntu 22.04:
 
 ```powershell
-wsl -d Ubuntu-22.04 --cd /mnt/c/Users/manje/GHOST-VEX/VEXU-GHOST
+wsl -d Ubuntu-22.04
 ```
 
 In that Ubuntu terminal:
@@ -47,7 +47,7 @@ pwd
 ls 03_ROS/ghost_sensing/launch/apriltag.launch.py
 ```
 
-This is the same directory as `C:\Users\manje\GHOST-VEX\VEXU-GHOST`; no clone/copy inside WSL is required. Teammates substitute their own Windows checkout path. Files are shared, but Linux packages, processes, and environment variables belong to WSL. Source ROS separately in every Linux terminal. PowerShell's Python environment does not provide ROS to WSL.
+WSL normally opens the matching `/mnt/<drive>/...` directory when started from PowerShell in the checkout. Check `pwd`; if it opened elsewhere, `cd` to your checkout's WSL path. No second clone inside WSL is required. Files are shared, but Linux packages, processes, and environment variables belong to WSL. Source ROS separately in every Linux terminal. PowerShell's Python environment does not provide ROS to WSL.
 
 Using `/mnt/c` is sufficient for these launch/configuration files. For large recordings or full Linux builds, prefer the WSL filesystem for performance; avoid sharing generated build/install directories across operating systems. See [Microsoft's filesystem guidance](https://learn.microsoft.com/en-us/windows/wsl/filesystems).
 
@@ -137,18 +137,22 @@ Confirm `video` appears in `id`, then restart the camera launch. Existing termin
 
 ## 3. Launch from the checkout without building the robot stack
 
-In Ubuntu, change to the repository root. For the current Windows checkout:
+In Ubuntu, change to your repository root if `pwd` is not already there:
 
 ```bash
-cd /mnt/c/Users/manje/GHOST-VEX/VEXU-GHOST
+cd /mnt/<drive>/<path-to-your-checkout>/VEXU-GHOST
 source /opt/ros/humble/setup.bash
 ```
 
-Other teammates should substitute their checkout path. Print a [reference AprilTag](https://github.com/AprilRobotics/apriltag-imgs/tree/master/tag36h11), preserving its white margin. Measure the tag's outer black square edge, excluding the white margin, in meters. The example assumes **0.10 m**; replace it with your actual measurement. Incorrect size scales estimated distance incorrectly.
+The VEX printable specifies the **`Circle21h7`** family. The launch defaults to this family. The AprilTag ROS node accepts the family name `Circle21h7`; its TF child frame uses that family in the name, for example `tagCircle21h7:0`. The VEX field setup image in `april-tags-info/` shows IDs 0–4 for Override. Check the current VEX U manual and official Q&A for field layout/rules, since these may be updated during a season.
+
+Replace the placeholder drive and path with your own if needed. For this proof of concept, the team is using printed tags with a stated side length of **9.5 cm**, so pass `tag_size:=0.095`. Confirm that this measures the detector's tag edge rather than the surrounding plate before using the reported distance for localization.
+
+The downloaded CAD is believed to measure **51 mm × 56 mm across the whole plate**. Treat those as provisional overall model dimensions for the Foxglove visualization. They are not the `tag_size` value: pose estimation needs the dimension of the AprilTag's coded pattern itself, not the surrounding plate. Leave the example launch size as a placeholder until that pattern dimension is measured or confirmed by an authoritative drawing.
 
 ```bash
 ros2 launch "$PWD/03_ROS/ghost_sensing/launch/apriltag.launch.py" \
-  tag_size:=0.10 family:=36h11
+  tag_size:=0.095 family:=Circle21h7
 ```
 
 This starts the upstream camera executable at `640x480 @ 30 FPS`, rectifies RGB using its calibration, and starts the detector. Image timestamps are preserved. The camera YAML explicitly sets both `color_qos` and `color_info_qos` to `SENSOR_DATA` (best-effort, volatile). The detector also uses sensor-data QoS and the calibration's projection matrix `P` for the rectified image. The camera is launched directly because wrapper 4.58.4's `rs_launch.py` does not expose these QoS settings as ordinary launch arguments.
@@ -159,7 +163,7 @@ To try another camera-supported profile:
 
 ```bash
 ros2 launch "$PWD/03_ROS/ghost_sensing/launch/apriltag.launch.py" \
-  tag_size:=0.10 color_profile:=1280x720x30
+  tag_size:=0.095 color_profile:=1280x720x30
 ```
 
 For custom camera topics, set `start_camera:=false`, `image_topic`, and `camera_info_topic` to absolute topic names. `rectified_topic` can also be overridden. These select processing inputs/outputs; they do not rename the built-in camera node's streams. Use `params_file:=/path/to/settings.yaml` to override detector tuning. The launch arguments override the file's family and default tag size. Per-tag sizes, if added to the YAML, override that default.
@@ -179,10 +183,12 @@ ros2 topic echo /apriltag/detections
 
 Run the monitoring commands individually; stop each with Ctrl+C. Look for the printed tag's ID, corners, and decision margin. Empty detections arrays mean frames are processed but no tags were found. No messages suggests camera, calibration, timestamp, or QoS issues.
 
-For a visible `36h11` tag with ID 0:
+To check simultaneous detection, hold two different `Circle21h7` tags fully inside the **same camera image**, side by side, with both patterns sharp and large enough to read. Inspect one `/apriltag/detections` message in Foxglove Raw Messages, or run `ros2 topic echo /apriltag/detections --once` while both are visible. Its `detections` array should contain two entries with different IDs in that one message. The upstream detector and this MVP do not have a one-tag limit; the overlay also loops over the full array. Seeing each ID at different times does not establish simultaneous detection. If an image clearly contains both tags but every array contains only one, save that image and the corresponding detection message before changing detector settings. Check focus, glare, occlusion, code family, and pattern size in pixels; then compare the optional `1280x720x30` profile with the default `640x480x30` profile. Higher resolution can reduce frame rate, so measure both detection reliability and image rate.
+
+For a visible `Circle21h7` tag with ID 0:
 
 ```bash
-ros2 run tf2_ros tf2_echo camera_color_optical_frame 'tag36h11:0'
+ros2 run tf2_ros tf2_echo camera_color_optical_frame 'tagCircle21h7:0'
 ```
 
 Verify the camera frame from the image header if your driver uses different names. The optical convention is x right, y down, z forward. Compare distance with a tape measure. TF can retain the last observation after a tag disappears: check timestamps and current detections, not just whether a lookup succeeds.
@@ -195,21 +201,39 @@ Foxglove is a development viewer. It connects to ROS through Foxglove Bridge and
 
 ```bash
 source /opt/ros/humble/setup.bash
-ros2 launch foxglove_bridge foxglove_bridge_launch.xml
+ros2 launch "$PWD/03_ROS/ghost_sensing/tools/apriltag_mvp/foxglove_mesh_bridge.launch.py"
 ```
 
-The bridge listens on port `8765` by default. Open Foxglove on Windows, create a Foxglove WebSocket connection to `ws://localhost:8765`, and connect. The ROS nodes and bridge must use the same ROS domain; leave `ROS_DOMAIN_ID` unset in both terminals unless your setup explicitly uses one. Foxglove's [ROS 2 guide](https://docs.foxglove.dev/docs/getting-started/frameworks/ros2) describes the live bridge and connection workflow.
+The bridge listens on port `8765` by default. Open Foxglove on Windows, create a Foxglove WebSocket connection to `ws://localhost:8765`, and connect. Stop any existing Foxglove Bridge process before starting this launch, since both use port 8765. This local launch permits the bridge to serve only ID-named GLBs from this checkout's `april-tags-cad/` folder; the stock bridge rejects `file://` URIs. The ROS nodes and bridge must use the same ROS domain; leave `ROS_DOMAIN_ID` unset in both terminals unless your setup explicitly uses one. Foxglove's [ROS 2 guide](https://docs.foxglove.dev/docs/getting-started/frameworks/ros2) describes the live bridge and connection workflow.
 
 Create a layout with these panels:
 
 | Panel | Topic/frame | What it shows |
 | --- | --- | --- |
 | Image | `/camera/camera/color/image_rect` | Rectified camera view. |
-| 3D | Fixed frame `camera_color_optical_frame`; TF display enabled | Camera axes and detected tag TF (for example `tag36h11:0`). |
+| 3D | Fixed frame `camera_camera_link_frame` if published; otherwise use `camera_color_optical_frame` | Camera and detected tag TF (for example `tagCircle21h7:0`). |
 | Raw Messages | `/apriltag/detections` | IDs, corners, decision margins, and detection message timestamps. |
 | Diagnostics (optional) | `/tf` and `/tf_static` | Transform messages and frame relationships. |
 
-Use the actual `frame_id` from the image header if it differs. In the 3D panel, enable the TF display and select the detected tag frame. The detector publishes camera-relative TF only while detections are made; if no tag is visible, the image and detection topic can still work while no tag frame appears. The 3D panel shows TF frames/axes, not a photorealistic tag face; an imported CAD/mesh model is a separate visual layer and is not required to inspect measured position or orientation.
+Use the actual `frame_id` from the image header if it differs. The optical frame uses x right, y down, z forward, so a grid fixed to it can look tilted relative to a physical tabletop. The RealSense link frame uses the ordinary ROS camera-body orientation; choose it from Foxglove's frame dropdown if available, then adjust the 3D view's orbit/up direction for a useful viewpoint. The camera is hand-held, so no `map` or `base_link` frame is physically calibrated yet. Changing the Foxglove fixed/display frame changes only the view, not the detector pose. In the 3D panel, enable the TF display if you want frame axes and select the detected tag frame. The detector publishes camera-relative TF only while detections are made; if no tag is visible, the image and detection topic can still work while no tag frame appears. The 3D panel shows TF frames/axes; an imported CAD/mesh model is a separate visual layer.
+
+### Optional visible-tag CAD overlay
+
+GLBs named `*_ID_<number>.glb` in `april-tags-cad/` are displayed at their matching detected poses. The current folder contains files named for IDs **0–4**. Other detected `Circle21h7` IDs get a plain square marker, so visualization does not depend on having CAD for every tag. The overlay scans the directory at startup; restart it after adding or replacing GLBs. In another sourced Ubuntu terminal, from the repository root, run:
+
+```bash
+python3 03_ROS/ghost_sensing/tools/apriltag_mvp/show_tag_mesh.py
+```
+
+The overlay derives the mesh URI from its own location. On WSL with Foxglove Desktop on the same Windows machine, its default `desktop` mode converts the `/mnt/<drive>/...` path to the matching Windows `file:///...` URI. Teammates can run the same command from any Windows checkout location. For Foxglove Web or a remote viewer, start the dedicated bridge above and run the overlay with `--ros-args -p asset_mode:=bridge`; that sends the WSL file URI permitted by the bridge's narrow asset allowlist. `mesh_dir` can point to another model folder.
+
+In Foxglove's 3D panel, select the RealSense link frame for a physically intuitive camera-body view, or the optical frame for direct image-coordinate inspection, then enable `/apriltag/mesh_markers` under **Topics**. Point the camera at printed tags. The overlay reads the detector's `/tf` message, which contains the poses of all tags found in one camera image, and publishes one camera-frame mesh or square plus an `ID <number>` label per tag. This keeps each model and its corresponding pose together instead of requiring Foxglove to resolve a tag-frame marker before the matching TF has arrived. The overlay deletes markers missing from the next tag-transform batch and gives them a short lifetime if messages stop. Foxglove retains TF history for debugging, so hide transform axes/lines/labels in the 3D panel if you want a view of only current markers. This is a visualization process, not an input to localization. Each teammate needs the GLBs in the same repo-relative location to see the CAD models. To hide labels, start the overlay with `--ros-args -p show_id_labels:=false`.
+
+After changing this script or its CAD folder, stop the old `show_tag_mesh.py` process with Ctrl+C and start it again; running Python processes do not reload edited files. Confirm that only one overlay node is running with `ros2 node list | grep tag_mesh_overlay`. To verify two tags, inspect one `/apriltag/detections` message containing IDs 0 and 3, then inspect one `/apriltag/mesh_markers` message: it should contain separate mesh `ADD` markers for IDs 0 and 3 with the same camera `frame_id` but different poses and mesh URIs, plus their text labels. If the markers are correct but Foxglove still renders one model, inspect the 3D panel's `/apriltag/mesh_markers` topic for asset-loading errors and reconnect the viewer to clear its cached state.
+
+The supplied ID 0–4 CAD files share local mesh bounds of about x=0.0465..0.0514 m, y=-0.028..0.028 m, and z=0.0059..0.0568 m. Their local origin is therefore outside the visible plate, and the plate lies in its local YZ plane. The overlay rotates the CAD 90 degrees about local Y and translates its geometric center onto the detected tag-frame origin. The offset is **visual only**; the detector's TF and reported pose are unchanged. The fallback square for IDs without a GLB stays centered directly on the tag frame. If a new CAD uses a different origin or orientation, set `cad_offset_xyz` and `cad_rotation_xyzw` for that model set. Check face direction against the live image; a centered mesh alone does not prove its coded pattern and the detected tag frame are exactly aligned. `mesh_scale`, `tag_size`, `family`, and `mesh_dir` are also parameters. The CAD plate dimensions must not be substituted for the detector's `tag_size`.
+
+**Check the CAD artwork before using it as a visual ID reference:** the current GLBs named for IDs 0, 2, 3, and 4 have the same SHA-256 hash, so they are byte-for-byte identical despite their different filenames. ID 1's file differs. The overlay uses the *detector's* ID to select a filename and show an ID label, so it still places the models at the correct detected poses. The repeated GLBs cannot show four distinct printed tag patterns until those files are replaced with distinct artwork. This does not affect AprilTag detection or TF.
 
 The detector's camera-relative pose contains translation in meters. Its translation magnitude gives camera-to-tag distance; use the pose in the camera optical frame (x right, y down, z forward) and compare with a tape measure. The configured physical tag size and camera intrinsics affect that estimate. For a general relative pose between any two known frames, TF composes their transforms; this stage does not require a surveyed world frame. To express the observation in `base_link`, the robot-to-camera transform must first be measured and published. To obtain field localization, also provide each tag's surveyed pose in `map` and solve for the robot pose. Foxglove visualizes those values; the robot's localization node will perform the runtime calculation.
 
@@ -253,7 +277,7 @@ On another device, stop live camera/detector processes, then run from the reposi
 
 ```bash
 ros2 launch "$PWD/03_ROS/ghost_sensing/launch/apriltag.launch.py" \
-  tag_size:=0.10 start_camera:=false use_sim_time:=true
+  tag_size:=0.095 start_camera:=false use_sim_time:=true
 ```
 
 In another sourced terminal:
@@ -269,7 +293,7 @@ Use the recorded tag size. Both processing nodes use simulated time, and the lau
 `ghost_sensing/package.xml` declares the runtime dependencies. The existing CMake install rule installs `launch/` and `config/`. After building the workspace:
 
 ```bash
-ros2 launch ghost_sensing apriltag.launch.py tag_size:=0.10 start_camera:=false
+ros2 launch ghost_sensing apriltag.launch.py tag_size:=0.095 start_camera:=false
 ```
 
 Let hardware startup own the camera when integrating with the robot. Add surveyed-landmark pose conversion and EKF fusion after validating detection and camera-relative pose. See the [ROS overview and roadmap](../../../README.md).
@@ -289,7 +313,7 @@ The earlier Python virtual environment and generated images remain ignored local
 
 ### October 11, 2026: local WSL bring-up
 
-Environment: Windows host, Ubuntu **22.04.5 LTS** in WSL 2, x86_64, kernel `6.18.33.2-microsoft-standard-WSL2`, ROS 2 Humble, and a physical RealSense **D435**. The checkout was accessed through `/mnt/c/Users/manje/GHOST-VEX/VEXU-GHOST`; no second clone was required. This is a development-machine result, not a robot deployment test.
+Environment: Windows host, Ubuntu **22.04.5 LTS** in WSL 2, x86_64, kernel `6.18.33.2-microsoft-standard-WSL2`, ROS 2 Humble, and a physical RealSense **D435**. The checkout was accessed through a mounted Windows drive under `/mnt/c`; no second clone was required. This is a development-machine result, not a robot deployment test.
 
 | Stage | Observed result |
 | --- | --- |
@@ -317,11 +341,17 @@ The installed versions below come from the operator's successful package check. 
 
 Earlier development checks covered launch Python syntax, package XML, relative documentation links, Bash syntax, and launch argument discovery under Humble. The installer correctly reported missing packages before installation and rejected Ubuntu 26.04. These checks complement the live result; earlier synthetic OpenCV tests are not evidence for this ROS detector.
 
-### Next development milestone: document and visualize a reproducible pose
+### December 23, 2026: simultaneous detection and Foxglove display
 
-The team has already observed the expected tag ID from the live stack. On the next camera session, capture that successful result as a nonempty `/apriltag/detections` message and image, then compare the camera-to-tag TF distance with a tape measurement. Connect Foxglove through the bridge instructions above to view the image, detection data, and TF axes. Restart with the repository's configured launch to check that the saved camera/QoS settings reproduce the session without runtime parameter changes. Then record and replay a short bag using section 6. The successful ID test, Foxglove visualization of a detection, replay, and distance accuracy have not yet been saved as reproducible evidence here.
+The operator placed printed `Circle21h7` tags **ID 0 and ID 3** in the D435 image together. Foxglove Raw Messages showed a single `/apriltag/detections` message with two detections. The initial CAD overlay showed only one mesh or associated it with the wrong apparent position despite both detections and tag axes being visible. The overlay was changed to publish each marker directly in the camera frame using the corresponding tag pose from the detector's `/tf` batch. After restarting it, the operator confirmed that both CAD meshes appeared separately and tracked the physical tags. A screenshot of the live image, two-item detection message, and two meshes was provided in the development conversation; it is not stored in this repository.
 
-With that recording, save the Git commit, package inventory, camera firmware, launch arguments, tag family/ID/measured size, sample detection and TF timestamps, measured versus estimated distance, and test lighting/range. The `0.10` tag size in commands is an example, not a recorded measurement from this session. `output/` is ignored: explicitly share evidence with the team or place a reviewed text report in version control; do not assume local recordings are included in the commit.
+This validates the local detection and display path for two tags. It does not measure pose error, prove that the CAD face and tag coordinate axes are precisely calibrated, or establish a robot or field pose. The camera remained off the robot.
+
+### Next development milestone: measure and record a reproducible pose
+
+On the next camera session, compare the camera-to-tag TF distance with a tape measurement at several known positions and save the image, detections, transforms, and setup details. Restart with the repository's configured launch to check that the saved camera/QoS settings reproduce the session without runtime parameter changes. Then record and replay a short bag using section 6. Replay and distance accuracy have not yet been saved as reproducible evidence here.
+
+With that recording, save the Git commit, package inventory, camera firmware, launch arguments, tag family/ID/measured size, sample detection and TF timestamps, measured versus estimated distance, and test lighting/range. The current `0.095` m size comes from the team's stated print dimensions and still needs confirmation against the detector's edge definition before distance accuracy is claimed. `output/` is ignored: explicitly share evidence with the team or place a reviewed text report in version control; do not assume local recordings are included in the commit.
 
 After that milestone, implement and test field-pose conversion in `ghost_localization`. Camera-relative tag output alone does not establish robot field position, pose covariance, acceptable motion performance, or safe EKF fusion.
 

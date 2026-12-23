@@ -97,7 +97,7 @@ def generate_launch_description():
     camera_params_file = str(Path(__file__).resolve().parents[1] / "config/apriltag_camera.yaml")
     return LaunchDescription([
         DeclareLaunchArgument("tag_size", description="Measured tag edge in meters; excludes white margin"),
-        DeclareLaunchArgument("family", default_value="36h11"),
+        DeclareLaunchArgument("family", default_value="Circle21h7"),
         DeclareLaunchArgument("start_camera", default_value="true", choices=["true", "false"]),
         DeclareLaunchArgument("use_sim_time", default_value="false", choices=["true", "false"]),
         DeclareLaunchArgument("color_profile", default_value="640x480x30"),
