@@ -1,0 +1,19 @@
+# Whitelist build context for 12_Docker/Dockerfile: only package.xml manifests
+# and the two scripts COPY'd by the Dockerfile are sent to the build daemon.
+*
+!**/package.xml
+!12_Docker/entrypoint.sh
+!12_Docker/install_ghost_debs.sh
+
+# Exclude colcon output trees (build.sh uses --symlink-install, whose absolute
+# /vexu/... symlinks would otherwise fail manifest copying on rebuilds).
+**/build
+**/build/**
+**/install
+**/install/**
+**/log
+**/log/**
+**/.cache
+**/.cache/**
+**/__pycache__
+**/__pycache__/**

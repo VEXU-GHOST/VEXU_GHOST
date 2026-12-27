@@ -35,6 +35,8 @@ skip=(
     plotjuggler
     plotjuggler_ros
     librealsense2
+    pico_sdk
+    picotool
 )
 
 # Build ignores simulator packages on embedded devices
