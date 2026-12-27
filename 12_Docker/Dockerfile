@@ -28,12 +28,14 @@ RUN --mount=type=bind,target=/src \
 
 FROM ${BASE_IMAGE}
 ARG TARGETARCH
+ARG INSTALL_GZ_FORTRESS=auto
 
 ENV DEBIAN_FRONTEND=noninteractive
 ENV LANG=C.UTF-8
 ENV VEXU_HOME=/vexu
 ENV VEXU_IN_DOCKER=1
 ENV ROS_DISTRO=humble
+ENV GZ_VERSION=fortress
 ENV PROS_CLI_VERSION=3.5.6
 # Single-container DDS isolation (avoids multicast issues on Docker Desktop / macOS).
 # Compose may override.
@@ -87,6 +89,19 @@ RUN --mount=type=cache,id=apt-cache-${TARGETARCH},target=/var/cache/apt,sharing=
       qtwayland5 \
       libxkbcommon0 && \
     (rosdep init || true)
+
+# Gazebo Fortress + ROS 2 Humble bridge (ign gazebo/service, ros_gz_sim, ros_gz_bridge).
+# Coexists cleanly with Gazebo Classic 11 (ghost_sim). Enabled by default on amd64;
+# skipped by default on arm64 (Jetson Orin Nano) unless INSTALL_GZ_FORTRESS=1.
+RUN --mount=type=cache,id=apt-cache-${TARGETARCH},target=/var/cache/apt,sharing=locked \
+    --mount=type=cache,id=apt-lists-${TARGETARCH},target=/var/lib/apt/lists,sharing=locked \
+    if [ "${INSTALL_GZ_FORTRESS}" = "1" ] || [ "${INSTALL_GZ_FORTRESS}" = "true" ] || \
+       { [ "${INSTALL_GZ_FORTRESS}" = "auto" ] && [ "${TARGETARCH}" != "arm64" ]; }; then \
+      ([ -n "$(ls -A /var/lib/apt/lists 2>/dev/null)" ] || apt-get update) && \
+      apt-get install -y --no-install-recommends \
+        ignition-fortress \
+        ros-humble-ros-gz; \
+    fi
 
 # Python tooling in its own layer so pip pin changes don't re-run apt.
 # Pin numpy<2 (piper-tts -> onnxruntime otherwise installs numpy 2.x, breaking

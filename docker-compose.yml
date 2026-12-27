@@ -35,6 +35,7 @@ services:
       dockerfile: 12_Docker/Dockerfile
       args:
         BASE_IMAGE: ${VEXU_BASE_IMAGE:-osrf/ros:humble-desktop-jammy}
+        INSTALL_GZ_FORTRESS: ${VEXU_INSTALL_GZ_FORTRESS:-auto}
     container_name: ${VEXU_CONTAINER_NAME:-vexu-ghost}
     # Many hosts give containers broken DNS; rosdep needs raw.githubusercontent.com.
     dns:

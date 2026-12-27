@@ -40,7 +40,7 @@ docker compose exec vexu bash     # open a shell (repeat for more terminals)
 docker compose stop               # pause when done; keep writable container state
 ```
 
-`exec` attaches to the *same* running container, so `gz sim` (or any background process) you started in shell #1 is still alive in shell #2. `docker compose stop` keeps writable in-container filesystem state (including tools/extensions installed inside the container), while `docker compose down` removes containers and drops that writable layer. The bind-mounted repo at `/vexu` — including `build/`, `install/`, `log/` — and the `vexu-ccache` volume survive unless you explicitly remove volumes.
+`exec` attaches to the *same* running container, so `ign gazebo` (or any background process) you started in shell #1 is still alive in shell #2. `docker compose stop` keeps writable in-container filesystem state (including tools/extensions installed inside the container), while `docker compose down` removes containers and drops that writable layer. The bind-mounted repo at `/vexu` — including `build/`, `install/`, `log/` — and the `vexu-ccache` volume survive unless you explicitly remove volumes.
 
 ## Troubleshooting: `rosdep update` / “Name or service not known”
 
@@ -130,7 +130,7 @@ docker compose run --rm vexu bash -lc './scripts/build.sh'
 ```bash
 docker compose up -d
 docker compose exec vexu bash
-# open http://localhost:8080/vnc.html in a browser, then run rviz2 / gz sim from the shell
+# open http://localhost:8080/vnc.html in a browser, then run rviz2 or ign gazebo from the shell
 ```
 
 **Native Linux X server / XWayland (faster, shared-memory rendering — opt out of noVNC):**
@@ -171,7 +171,7 @@ A short tour of what `docker compose build` and `docker compose up -d` actually 
 
 1. **Base:** `ARG BASE_IMAGE=osrf/ros:humble-desktop-jammy` — Ubuntu 22.04 with ROS 2 Humble desktop pre-installed (amd64). For native `arm64` / NVIDIA Jetson Orin Nano builds, set `VEXU_PLATFORM=linux/arm64`, `VEXU_BASE_IMAGE=ros:humble-ros-base-jammy`, and `VEXU_DISPLAY=:0` in `.env`, then start only the dev container with `docker compose up -d vexu` (the bundled `novnc` image is amd64-only; L4T JetPack base images are untested because they do not ship ROS 2 Humble apt packages).
 2. **Build context ([Dockerfile.dockerignore](Dockerfile.dockerignore)):** whitelists only `package.xml` manifests and `12_Docker/{entrypoint.sh,install_ghost_debs.sh}` (~3 KB instead of sending `.git/` and source trees). A lightweight `manifests` stage extracts `package.xml` files via a BuildKit bind mount.
-3. **System packages + Python (separate cached layers):** apt installs toolchain (gcc, cmake, gdb), ROS/colcon tooling, and runtime deps (`libgfortran5`, `liblapack-dev`, `swig`, …) using BuildKit cache mounts for `/var/cache/apt` and `/var/lib/apt/lists` (zero apt-list bloat in image layers). Python tooling (`pros-cli==3.5.6`, `piper-tts==1.2.0`, `colcon-lint`, `setuptools==61`) installs in its own cached layer so pip changes don't re-run apt.
+3. **System packages, Gazebo Fortress, and Python (separate cached layers):** apt installs toolchain (gcc, cmake, gdb), ROS/colcon tooling, and runtime deps (`libgfortran5`, `liblapack-dev`, `swig`, …) using BuildKit cache mounts for `/var/cache/apt` and `/var/lib/apt/lists` (zero apt-list bloat in image layers). On `amd64`, a dedicated layer installs **Gazebo Fortress** (`ignition-fortress` + `ros-humble-ros-gz`, coexisting with Gazebo Classic 11 for `ghost_sim`); on `arm64` it is skipped by default (override with `VEXU_INSTALL_GZ_FORTRESS=1` or `0` in `.env`). Python tooling (`pros-cli==3.5.6`, `piper-tts==1.2.0`, `colcon-lint`, `setuptools==61`) installs in its own cached layer so pip changes don't re-run apt.
 4. **Ghost `.deb` packages** ([install_ghost_debs.sh](install_ghost_debs.sh)): downloads all 8 prebuilt `.deb`s (CasADi, IPOPT, MUMPS, BT.CPP, rplidar, etc.) for the container's architecture (`amd64` or `arm64`) in parallel into a temp dir and installs them in a single `apt-get install --no-install-recommends` call.
 5. **Batched `rosdep install`:** bind-mounts the `manifests` stage (keeping `/vexu` clean in the image layer and keying cache on `package.xml` content) and installs all resolved packages in one `apt-get install --no-install-recommends` pass. On `arm64`, Gazebo keys are skipped automatically (matching `scripts/build.sh`).
 6. **Shell env + Entrypoint** ([entrypoint.sh](entrypoint.sh), [bashrc](bashrc)): appends a hook to `/etc/bash.bashrc` that sources `/vexu/12_Docker/bashrc` (bind-mounted, so edits apply to new `docker compose exec` shells without a rebuild). The entrypoint sources `/opt/ros/humble/setup.bash`, then `$VEXU_HOME/${VEXU_COLCON_INSTALL_BASE:-install}/setup.bash` if it exists, then `exec "$@"`.
