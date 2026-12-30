@@ -67,6 +67,8 @@ class EvaluatorNode(Node):
         p("max_failure_images", 300)
         p("web_port", 8090)                # 0 disables the browser viewer
         p("log_every", 10)
+        p("stats_period", 0.0)             # min seconds between score updates (0 = every frame)
+        p("ignore_classes", [""])          # model labels that are not game objects
 
         with open(self.get_parameter("objects_file").value) as f:
             self._catalog = yaml.safe_load(f)["objects"]
@@ -100,6 +102,7 @@ class EvaluatorNode(Node):
         self.create_service(Trigger, "/cv_sim/reset_metrics", self._srv_reset)
 
         self._viewer = None
+        self._stats_due = 0.0
         port = int(g("web_port"))
         if port > 0:
             try:
@@ -195,7 +198,8 @@ class EvaluatorNode(Node):
         gt = project_objects(scene, self._catalog, pose[0], pose[1], self._intr, size,
                              min_box_px=g("min_box_px"), min_in_image=g("min_in_image"),
                              max_occluded=g("max_occluded"), max_range=g("max_range"))
-        dets = [x for x in d["detections"] if x["confidence"] >= g("min_confidence")]
+        dets = [x for x in d["detections"] if x["confidence"] >= g("min_confidence")
+                and x["class_name"] not in g("ignore_classes")]
         res = match_frame(gt, dets, iou_thr=g("iou_threshold"), class_agnostic=g("class_agnostic"))
         self._acc.add(gt, dets, res, latency_ms=d.get("inference_ms"))
 
@@ -212,14 +216,19 @@ class EvaluatorNode(Node):
 
         self._done_pub.publish(Float64(data=stamp))
         self._last_eval_wall = time.monotonic()
-        stats = {"summary": self._acc.summary(), "drops": self._drops}
         if overlay is not None:
             self._overlay_pub.publish(bgr_to_image(overlay, Header(frame_id="cv_camera")))
             self._push_viewer(overlay)
+        log = self._acc.frames % int(g("log_every")) == 0
+        # The summary covers every frame so far, so it gets slower as a run goes on.
+        if not log and time.monotonic() < self._stats_due:
+            return
+        self._stats_due = time.monotonic() + g("stats_period")
+        stats = {"summary": self._acc.summary(), "drops": self._drops}
         if self._viewer:
             self._viewer.update_stats(stats)
-        if self._acc.frames % int(g("log_every")) == 0:
-            self._stats_pub.publish(String(data=json.dumps(stats)))
+        self._stats_pub.publish(String(data=json.dumps(stats)))
+        if log:
             s = stats["summary"]
             self.get_logger().info("frames=%d  P=%s R=%s F1=%s  TP/FP/FN=%d/%d/%d" % (
                 s["frames"], _fmt(s["precision"]), _fmt(s["recall"]), _fmt(s["f1"]),

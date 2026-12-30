@@ -69,12 +69,15 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     sox \
     libsox-fmt-mp3 \
     qtwayland5 \
+    xvfb \
+    xauth \
     libxkbcommon0 \
  && pip3 install --no-cache-dir --upgrade pip \
  && pip3 install --no-cache-dir \
     colcon-lint \
     setuptools==61 \
     piper-tts==1.2.0 \
+    "numpy<2" \
     "pros-cli==${PROS_CLI_VERSION}" \
  && rosdep init || true
 

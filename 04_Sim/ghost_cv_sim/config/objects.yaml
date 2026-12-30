@@ -19,31 +19,31 @@
 # colour:  color: [r, g, b]  or  bands: [[fraction, [r, g, b]], ...]  (bottom -> top)
 objects:
   RedBluePin:
-    class_name: RedBluePin
+    class_name: pin_rb
     shape: cylinder
     radius: 0.030
     height: 0.140
     bands: [[0.5, [0.80, 0.10, 0.10]], [0.5, [0.10, 0.25, 0.85]]]
   BlueYellowPin:
-    class_name: BlueYellowPin
+    class_name: pin_by
     shape: cylinder
     radius: 0.030
     height: 0.140
     bands: [[0.5, [0.10, 0.25, 0.85]], [0.5, [0.95, 0.80, 0.10]]]
   RedYellowPin:
-    class_name: RedYellowPin
+    class_name: pin_ry
     shape: cylinder
     radius: 0.030
     height: 0.140
     bands: [[0.5, [0.80, 0.10, 0.10]], [0.5, [0.95, 0.80, 0.10]]]
   YellowPin:
-    class_name: YellowPin
+    class_name: pin_yy
     shape: cylinder
     radius: 0.030
     height: 0.140
     color: [0.95, 0.80, 0.10]
   Cup:
-    class_name: Cup
+    class_name: cup
     shape: frustum
     radius_bottom: 0.030
     radius_top: 0.045

@@ -67,7 +67,7 @@ class RoboflowBackend:
             raise RuntimeError("could not JPEG-encode frame")
         body = json.dumps({
             "specification": self._spec,
-            "images": {"image": {"type": "base64", "value": base64.b64encode(enc.tobytes()).decode("ascii")}},
+            "inputs": {"image": {"type": "base64", "value": base64.b64encode(enc.tobytes()).decode("ascii")}},
         }).encode("utf-8")
         req = urllib.request.Request(self._url, data=body, method="POST", headers={
             "Content-Type": "application/json", "Authorization": "Bearer " + self._key})

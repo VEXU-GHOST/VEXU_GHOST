@@ -1,0 +1,5 @@
+# Physical properties of the loose game pieces.
+# !! ESTIMATES !!  Weigh real pins and cups and put the numbers here (kg).
+pin_mass: 0.10
+cup_mass: 0.08
+friction: 0.8      # pieces, goals, floor and walls

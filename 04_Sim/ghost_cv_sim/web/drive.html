@@ -1,0 +1,144 @@
+<!doctype html><meta charset=utf-8><title>GHOST sim</title>
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:#15171b;color:#e4e4e4;font:14px system-ui}
+canvas{display:block}
+.box{position:fixed;background:#000a;border:1px solid #ffffff26;border-radius:8px;padding:8px 10px}
+#top{top:10px;left:10px;display:flex;gap:8px;align-items:center}
+button{background:#2b2f36;color:#eee;border:1px solid #555;border-radius:5px;padding:5px 10px;cursor:pointer}
+#clock{font:700 22px ui-monospace,monospace;min-width:64px;text-align:center}
+#cam{right:10px;bottom:10px;width:min(34vw,460px)}#cam img{width:100%;display:block;border-radius:4px}
+#info{left:10px;bottom:10px;line-height:1.7}kbd{border:1px solid #666;border-radius:4px;padding:0 5px;background:#222}
+#msg{left:50%;top:45%;transform:translate(-50%,-50%);font-size:17px}
+</style>
+<div class=box id=top>
+  <span id=clock>--</span>
+  <button data-match=105>Driver 1:45</button><button data-match=60>Skills 1:00</button>
+  <button id=reset>Reset field</button><button id=view>View: chase (C)</button>
+  <a href=/stats target=_blank style="color:#9cf">CV scores</a>
+</div>
+<div class=box id=info>
+  <kbd>W</kbd><kbd>S</kbd> drive &nbsp;<kbd>A</kbd><kbd>D</kbd> turn &nbsp;<kbd>Shift</kbd> slow<br>
+  <kbd>R</kbd><kbd>F</kbd> lift up / down &nbsp;<kbd>Space</kbd> grab / release &nbsp;<kbd>E</kbd> flip pin<br>
+  <span id=status>connecting...</span>
+</div>
+<div class=box id=cam>Robot camera <span id=score></span><img src=/stream.mjpg></div>
+<div class=box id=msg>Loading the field...</div>
+<script type=importmap>{"imports":{"three":"https://unpkg.com/three@0.160.0/build/three.module.js",
+"three/addons/":"https://unpkg.com/three@0.160.0/examples/jsm/"}}</script>
+<script type=module>
+import * as THREE from 'three';
+import {STLLoader} from 'three/addons/loaders/STLLoader.js';
+import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
+
+const $=id=>document.getElementById(id);
+const cfg=await (await fetch('/scene.json')).json();
+const renderer=new THREE.WebGLRenderer({antialias:true});
+renderer.setPixelRatio(Math.min(devicePixelRatio,2));document.body.prepend(renderer.domElement);
+const scene=new THREE.Scene();scene.background=new THREE.Color(0x15171b);
+const camera=new THREE.PerspectiveCamera(50,1,0.02,50);camera.up.set(0,0,1);camera.position.set(0,-3.6,3);
+const orbit=new OrbitControls(camera,renderer.domElement);orbit.enableDamping=true;
+const resize=()=>{renderer.setSize(innerWidth,innerHeight);camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix()};
+addEventListener('resize',resize);resize();
+scene.add(new THREE.HemisphereLight(0xffffff,0x44444c,1.6));
+const sun=new THREE.DirectionalLight(0xffffff,1.6);sun.position.set(1.5,-1,4);scene.add(sun);
+
+const material=c=>new THREE.MeshStandardMaterial({color:new THREE.Color().setRGB(c[0],c[1],c[2],THREE.SRGBColorSpace),
+  roughness:.65,metalness:.05,flatShading:true,transparent:(c[3]??1)<1,opacity:c[3]??1,depthWrite:(c[3]??1)>=1});
+const loader=new STLLoader(),cache={};
+const geometry=name=>cache[name]??=loader.loadAsync('/mesh/'+name).then(g=>{g.computeVertexNormals();return g});
+async function meshGroup(list){
+  const group=new THREE.Group();
+  for(const part of list){const m=new THREE.Mesh(await geometry(part.mesh),material(part.rgba));group.add(m)}
+  return group;
+}
+const box=(c,s,rgb)=>{const m=new THREE.Mesh(new THREE.BoxGeometry(...s),material(rgb));m.position.set(...c);return m};
+
+scene.add(await meshGroup(cfg.static));
+const models={};
+for(const [name,type] of Object.entries(cfg.pieces)){
+  models[name]=await meshGroup(cfg.types[type]);scene.add(models[name]);
+}
+const robot=new THREE.Group(),carriage=new THREE.Group();
+for(const [c,s,rgb] of cfg.robot.chassis)robot.add(box(c,s,rgb));
+for(const [c,s,rgb] of cfg.robot.carriage)carriage.add(box(c,s,rgb));
+for(const side of [1,-1]){
+  const wheel=new THREE.Mesh(new THREE.CylinderGeometry(cfg.wheel_radius,cfg.wheel_radius,.025,28),material([.08,.08,.08]));
+  wheel.position.set(0,side*cfg.track_width/2,cfg.wheel_radius);robot.add(wheel);
+}
+robot.add(carriage);scene.add(robot);models.robot=robot;
+$('msg').remove();
+
+// ---- driving --------------------------------------------------------------
+const keys=new Set();let locked=false,end=0,view='chase',pad={claw:false,flip:false};
+const send=body=>fetch('/control',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}).catch(()=>{});
+addEventListener('keydown',e=>{
+  if(['Space','KeyW','KeyA','KeyS','KeyD','KeyR','KeyF','ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.code))e.preventDefault();
+  keys.add(e.code);if(e.repeat)return;
+  queueMicrotask(tick);   // act on the press now, not at the next tick
+  if(e.code==='Space'&&!locked)send({claw:'toggle'});
+  if(e.code==='KeyE'&&!locked)send({claw:'flip'});
+  if(e.code==='KeyC')cycleView();
+});
+addEventListener('keyup',e=>{keys.delete(e.code);tick()});addEventListener('blur',()=>keys.clear());
+let wasMoving=false;
+function tick(){
+  const k=(a,b)=>keys.has(a)||keys.has(b)?1:0;
+  let drive=k('KeyW','ArrowUp')-k('KeyS','ArrowDown'),turn=k('KeyA','ArrowLeft')-k('KeyD','ArrowRight'),
+      lift=(keys.has('KeyR')?1:0)-(keys.has('KeyF')?1:0);
+  const g=[...(navigator.getGamepads?.()??[])].find(x=>x);
+  if(g){ // V5-style arcade: left stick drive, right stick turn, R1/R2 lift, L1 claw, L2 flip
+    const dead=v=>Math.abs(v)<.08?0:v;
+    drive=drive||-dead(g.axes[1]);turn=turn||-dead(g.axes[2]);
+    lift=lift||(g.buttons[5]?.pressed?1:0)-(g.buttons[7]?.pressed?1:0);
+    for(const [name,i] of [['claw',4],['flip',6]]){const on=g.buttons[i]?.pressed;
+      if(on&&!pad[name]&&!locked)send({claw:name==='claw'?'toggle':'flip'});pad[name]=on}
+  }
+  const slow=keys.has('ShiftLeft')||keys.has('ShiftRight')?0.35:1;
+  const moving=!locked&&(drive||turn||lift);
+  if(moving||wasMoving)send(moving?{v:drive*slow*cfg.top_speed,w:turn*slow*cfg.max_turn,lift}:{v:0,w:0,lift:0});
+  wasMoving=!!moving;
+  if(end){const left=Math.max(0,(end-performance.now())/1000);
+    $('clock').textContent=Math.floor(left/60)+':'+String(Math.floor(left%60)).padStart(2,'0');
+    if(!left){end=0;locked=true;send({v:0,w:0,lift:0})}}
+}
+setInterval(tick,50);
+document.querySelectorAll('[data-match]').forEach(b=>b.onclick=()=>{send({reset:true});locked=false;end=performance.now()+1000*b.dataset.match;b.blur()});
+$('reset').onclick=e=>{send({reset:true});locked=false;end=0;$('clock').textContent='--';e.target.blur()};
+function cycleView(){
+  view={chase:'top',top:'free',free:'chase'}[view];$('view').textContent='View: '+view+' (C)';
+  if(view==='top'){camera.position.set(0,-0.001,4.6);orbit.target.set(0,0,0)}
+  if(view==='free'){camera.position.set(0,-3.6,3);orbit.target.set(0,0,0)}
+}
+$('view').onclick=e=>{cycleView();e.target.blur()};
+
+// ---- state ----------------------------------------------------------------
+let state=null;
+async function poll(){
+  try{state=await (await fetch('/state.json')).json()}catch(e){state=null}
+  $('status').textContent=state?(locked?'TIME - reset to drive again':(state.held?'holding a '+(cfg.pieces[state.held]||'piece'):'claw empty')+' · lift '+Math.round(state.lift*100)+' cm'):'sim not responding';
+  setTimeout(poll,40);
+}
+poll();
+setInterval(async()=>{try{const s=(await (await fetch('/stats.json')).json()).summary;
+  if(s)$('score').textContent='· precision '+(s.precision??0).toFixed(2)+' · recall '+(s.recall??0).toFixed(2)}catch(e){}},2000);
+const q=new THREE.Quaternion(),p=new THREE.Vector3(),heading=new THREE.Vector3();
+let before=performance.now();
+renderer.setAnimationLoop(now=>{
+  // Smoothing by elapsed time, so it feels the same at any frame rate.
+  const dt=Math.min(.1,(now-before)/1000),ease=rate=>1-Math.exp(-rate*dt);before=now;
+  if(state){
+    for(const [name,m] of Object.entries(state.models)){const o=models[name];if(!o)continue;
+      p.set(m[0],m[1],m[2]);q.set(m[3],m[4],m[5],m[6]);
+      if(o.userData.seen){o.position.lerp(p,ease(25));o.quaternion.slerp(q,ease(25))}else{o.position.copy(p);o.quaternion.copy(q);o.userData.seen=true}}
+    carriage.position.z+=(state.lift-carriage.position.z)*ease(25);
+  }
+  if(view==='chase'){
+    heading.set(1,0,0).applyQuaternion(robot.quaternion);
+    p.copy(robot.position).addScaledVector(heading,-1.1);p.z=0.95;
+    camera.position.lerp(p,ease(14));
+    orbit.target.copy(robot.position).addScaledVector(heading,.35);orbit.target.z=.12;
+  }
+  orbit.enabled=view!=='chase';orbit.update();
+  renderer.render(scene,camera);
+});
+</script>

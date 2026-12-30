@@ -1,8 +1,9 @@
 # ghost_cv_sim — CV model test bench
 
 Stop setting up a physical field to find out if the vision model is any good. This package
-puts a 12 ft VEX field in Gazebo, scatters game objects on it, flies a camera around, runs
-**your** detector on what the camera sees, and scores it against the simulator's ground truth.
+puts the V5RC Override field (match-start layout) in Gazebo, lets you drive a robot around it,
+runs **your** detector on what its camera sees, and scores that against the simulator's ground
+truth. With `robot:=false` there is no robot and a camera teleports around instead.
 
 ```
  Gazebo ── camera image ──► cv_detector ── detections ──► cv_evaluator ──► live page + report
@@ -11,6 +12,55 @@ puts a 12 ft VEX field in Gazebo, scatters game objects on it, flies a camera ar
    └── camera_scanner ── camera pose (per frame) ────────────┘
 ```
 
+## The field
+
+The field is the CAD from
+[ghost_visualization_assets](https://github.com/VEXU-GHOST/ghost_visualization_assets), checked out
+as a submodule (needs `git-lfs` on your host):
+
+```bash
+git submodule update --init 09_External/ghost_visualization_assets
+```
+
+On launch, `ghost_cv_sim/pieces.py` splits the pins and cups out of the mesh into separate
+physical objects (cached in `build/ghost_cv_sim_field`; the first run takes a few minutes). Goals,
+walls and the floor have static collision. Masses and friction in `config/physics.yaml` are
+estimates. Scoring follows pieces as they move. The default `scenario:=match` adds nothing;
+`default` / `crowded` / `fixed_example` spawn extra static objects on the free floor.
+Goals are not scored, only treated as occluders.
+
+The meshes are heavy (millions of triangles), so expect slow rendering without a GPU.
+
+## Drive the robot (default)
+
+```bash
+colcon build --symlink-install --packages-select ghost_cv_sim_plugins ghost_cv_sim
+./scripts/launch_cv_sim.sh                    # or backend:=color_blob without a Roboflow key
+```
+
+Open **http://localhost:8090**. The 3D field fills the page and the robot camera (with the model's
+boxes) is bottom right. Boxes hide while the view is moving faster than the model answers.
+
+| key | does |
+|-----|------|
+| W/S, A/D (or arrows) | drive, turn (hold Shift for slow) |
+| R / F | lift up / down |
+| Space | grab / release the nearest pin or cup, plus anything stacked on it |
+| E | flip the held pin |
+| C | chase / top / free view |
+
+A gamepad also works. The page has 1:45 driver and 1:00 skills timers, a field reset and a link to
+the CV scores (`/stats`). The 3D view loads three.js from unpkg.com, so the browser needs internet.
+
+What is real and what is not: the field and game pieces come from the CAD; the chassis size, wheels,
+top speed and camera mounting come from `config/robot.yaml` (Clyde). The robot body is drawn as
+boxes, and its mass, lift and claw are estimates. The claw is a "virtual gripper" that welds the
+piece to the lift and helps seat a pin on goals and cups when released just above them.
+Pieces released higher up get a random tilt and spin, so they tumble. The detector softens
+and grains each frame before the model sees it (`cv_detector` `camera_noise`), because the
+model finds far fewer objects in a perfectly crisp render. There are no match scoring rules or
+autonomous, and the team's robot code is not connected.
+
 ## Run it
 
 Inside the dev container (rebuild the image once so `rosdep` picks up the new package, or just
@@ -18,15 +68,16 @@ run `./scripts/build.sh` — the dependencies are all part of ROS desktop):
 
 ```bash
 ./scripts/build.sh
-./scripts/launch_cv_sim.sh backend:=color_blob          # smoke test: no key, no weights
+./scripts/launch_cv_sim.sh backend:=color_blob robot:=false   # smoke test: no key, no weights
 ```
 
 If your existing image lacks them (a fresh `docker compose build` installs both via `rosdep`):
 `apt-get install -y python3-opencv ros-humble-teleop-twist-keyboard` (the second is only for `mode:=manual`).
 
 Then open **http://localhost:8090** on your host (needs `docker compose up -d` after pulling this
-change so the port is published). You see the camera frame with ground truth and detections
-overlaid, plus live precision / recall / mAP, recall by distance, and a per-class table.
+change so the port is published). With `robot:=false` you see the camera frame with ground truth
+and detections overlaid, plus live precision / recall / mAP, recall by distance, and a per-class
+table (in robot mode those numbers are at `/stats`).
 
 Your Roboflow model (the same hosted workflow the Jetson `cv_camera_node` calls):
 
@@ -38,7 +89,7 @@ export ROBOFLOW_API_KEY=...        # on the HOST before `docker compose up -d`, 
 Overnight-style batch run — 20 random scenes × 10 views, writes a report, exits:
 
 ```bash
-./scripts/launch_cv_sim.sh mode:=random num_scenes:=20 views_per_scene:=10 seed:=1
+./scripts/launch_cv_sim.sh robot:=false mode:=random num_scenes:=20 views_per_scene:=10 seed:=1
 ```
 
 Reports land in `cv_sim_reports/<timestamp>/` (git-ignored): `summary.txt`, `summary.json`,
@@ -63,7 +114,7 @@ def detect(bgr):                      # bgr: HxWx3 uint8 numpy array
     # or x1/y1/x2/y2 corners
 ```
 
-## How the camera "looks around"
+## How the camera "looks around" (`robot:=false`)
 
 | `mode:=` | behaviour |
 |----------|-----------|
@@ -111,14 +162,14 @@ into the image using the camera pose *at that frame's timestamp* and compares wi
 ```
 ghost_cv_sim/
   config/        objects.yaml (catalog), scenarios/*.yaml, cv_sim.yaml (node params)
-  worlds/        cv_field.world (field, walls, lights, camera)
+  worlds/        cv_field.world (template: lights, camera; the field is inserted at launch)
   launch/        cv_sim.launch.py
   ghost_cv_sim/  scene_manager_node, camera_scanner_node, cv_detector_node, evaluator_node
                  + ROS-free core: geometry, scene, viewpoints, metrics, detectors
   test/          python3 -m unittest discover -s test -t .   (no ROS needed)
 ```
 
-Scenarios: `scenario:=default | crowded | fixed_example` (or add a file to `config/scenarios/`).
+Scenarios: `scenario:=match | default | crowded | fixed_example` (or add a file to `config/scenarios/`).
 
 ## Topics
 

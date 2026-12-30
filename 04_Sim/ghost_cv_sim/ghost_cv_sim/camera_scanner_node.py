@@ -42,10 +42,10 @@ class CameraScanner(Node):
         p("entity_name", "cv_camera")
         p("set_state_service", "/cv_sim/set_entity_state")
         p("pose_rate", 20.0)
-        p("field_half", 1.83)
+        p("field_half", 1.783)
         p("edge_margin", 0.25)
         p("height", 0.35)                      # camera height for step / sweep / manual start
-        p("z_range", [0.25, 0.6])              # random mode
+        p("z_range", [0.35, 0.6])              # random mode
         p("pitch_deg", 20.0)                   # sweep / manual start (positive = look down)
         p("pitch_range_deg", [5.0, 40.0])      # random mode, unaimed views
         p("seed", -1)

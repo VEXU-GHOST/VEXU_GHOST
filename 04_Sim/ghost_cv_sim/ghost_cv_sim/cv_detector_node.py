@@ -10,6 +10,7 @@ import threading
 import time
 
 import cv2
+import numpy as np
 import rclpy
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
@@ -32,6 +33,13 @@ def class_color(name):
     return (200, 200, 200)
 
 
+def add_camera_noise(bgr):
+    """A perfectly crisp render is unlike anything the model was trained on."""
+    soft = cv2.GaussianBlur(bgr, (3, 3), 0.8).astype(np.float32) * (0.9, 0.97, 1.05)
+    soft += np.random.normal(0.0, 6.0, soft.shape)
+    return np.clip(soft, 0, 255).astype(np.uint8)
+
+
 class CvDetectorNode(Node):
     def __init__(self):
         super().__init__("cv_detector")
@@ -42,6 +50,7 @@ class CvDetectorNode(Node):
         p("annotated_topic", "/cv/image_annotated")
         p("confidence_threshold", 0.25)
         p("max_fps", 0.0)                              # 0 = as fast as the model answers
+        p("camera_noise", True)                        # soften + grain the render, like a real camera
         # roboflow
         p("model_id", DEFAULT_ROBOFLOW_MODEL)
         p("api_url", "https://serverless.roboflow.com")
@@ -102,8 +111,9 @@ class CvDetectorNode(Node):
             last = time.monotonic()
             try:
                 bgr = image_to_bgr(msg)
+                seen = add_camera_noise(bgr) if self.get_parameter("camera_noise").value else bgr
                 t0 = time.monotonic()
-                dets = [d for d in self._backend.infer(bgr) if d["confidence"] >= self._thr]
+                dets = [d for d in self._backend.infer(seen) if d["confidence"] >= self._thr]
                 ms = (time.monotonic() - t0) * 1000.0
             except Exception as e:  # noqa: BLE001 - keep running; remote models flake
                 if time.monotonic() - self._last_err > 5.0:

@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Camera images (900 kB) are larger than Fast DDS's default 512 kB shared-memory segment,
+     which drops most frames. Used by scripts/launch_cv_sim.sh inside Docker. -->
+<profiles xmlns="http://www.eprosima.com/XMLSchemas/fastRTPS_Profiles">
+  <transport_descriptors>
+    <transport_descriptor><transport_id>shm</transport_id><type>SHM</type><segment_size>16777216</segment_size></transport_descriptor>
+    <transport_descriptor><transport_id>udp</transport_id><type>UDPv4</type></transport_descriptor>
+  </transport_descriptors>
+  <participant profile_name="sim" is_default_profile="true">
+    <rtps>
+      <userTransports><transport_id>shm</transport_id><transport_id>udp</transport_id></userTransports>
+      <useBuiltinTransports>false</useBuiltinTransports>
+    </rtps>
+  </participant>
+</profiles>

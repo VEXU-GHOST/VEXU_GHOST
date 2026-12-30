@@ -15,6 +15,7 @@ cv_evaluator:
     max_occluded: 0.4       # objects >40% hidden behind others are "don't care"
     max_range: 6.0
     web_port: 8090          # 0 = off
+    ignore_classes: [blue_roller, red_roller, yellow_roller, blue_goal, red_goal]   # not scored
 
 camera_scanner:
   ros__parameters:
@@ -28,6 +29,6 @@ camera_scanner:
 
 scene_manager:
   ros__parameters:
-    field_half: 1.83        # 12 ft field
+    field_half: 1.783       # inside face of the field walls
     edge_margin: 0.15
     color_jitter: 0.04

@@ -1,0 +1,3 @@
+# Official match-start layout: only the pieces that are part of the field, nothing extra.
+# The other scenarios spawn additional objects in the free floor space.
+counts: {}

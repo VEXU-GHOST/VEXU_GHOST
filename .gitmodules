@@ -19,3 +19,7 @@
 [submodule "09_External/picotool"]
 	path = 09_External/picotool
 	url = https://github.com/raspberrypi/picotool.git
+[submodule "09_External/ghost_visualization_assets"]
+	path = 09_External/ghost_visualization_assets
+	url = https://github.com/VEXU-GHOST/ghost_visualization_assets.git
+	branch = develop

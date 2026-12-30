@@ -6,3 +6,5 @@
 **/__pycache__/
 **/*.pyc
 .git/FETCH_HEAD
+# Field CAD submodule: ~600 MB, only used at runtime through the bind mount
+09_External/ghost_visualization_assets

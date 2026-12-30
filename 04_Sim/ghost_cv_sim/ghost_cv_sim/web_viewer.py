@@ -4,15 +4,17 @@ Open http://localhost:<port> on the host (the docker-compose file publishes 8090
 watch the CV results in a normal browser without any GUI forwarding.
 """
 import json
+import os
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-PAGE = b"""<!doctype html><meta charset=utf-8><title>CV sim</title>
+STATS_PAGE = b"""<!doctype html><meta charset=utf-8><title>CV sim</title>
 <style>body{font:14px system-ui;margin:0;background:#111;color:#ddd;display:flex;gap:16px;padding:12px;flex-wrap:wrap}
-img{max-width:min(900px,100%);border:1px solid #444}table{border-collapse:collapse;margin:6px 0}
+img{display:block;width:100%;border:1px solid #444}
+.cam{width:min(420px,100%)}table{border-collapse:collapse;margin:6px 0}
 td,th{border:1px solid #444;padding:2px 8px;text-align:right}th:first-child,td:first-child{text-align:left}
 h3{margin:10px 0 2px}.k{color:#8c8}</style>
-<div><img src=/stream.mjpg></div><div id=s style="min-width:340px">loading...</div>
+<div class=cam><h3>Robot camera</h3><img src=/stream.mjpg></div><div id=s style="min-width:340px">loading...</div>
 <script>
 const f=(v,d=2)=>v==null?'-':(typeof v=='number'?v.toFixed(d):v);
 async function tick(){try{const s=await (await fetch('/stats.json')).json();const m=s.summary||{};
@@ -30,7 +32,8 @@ setInterval(tick,1000);tick();
 
 
 class WebViewer:
-    def __init__(self, port):
+    def __init__(self, port, station=None, drive_page=None):
+        """With a DriverStation, `/` is the 3D driving page and the scores move to /stats."""
         self._jpeg = None
         self._seq = 0
         self._stats = b"{}"
@@ -42,14 +45,40 @@ class WebViewer:
                 pass
 
             def do_GET(self):
-                if self.path == "/stats.json":
+                path = self.path.split("?")[0]
+                if path == "/stats.json":
                     self._send(viewer._stats, "application/json")
-                elif self.path.startswith("/stream.mjpg"):
+                elif path == "/stream.mjpg":
                     self._stream()
-                elif self.path == "/":
-                    self._send(PAGE, "text/html")
+                elif path == "/stats" or (path == "/" and station is None):
+                    self._send(STATS_PAGE, "text/html")
+                elif station is None:
+                    self.send_error(404)
+                elif path == "/":
+                    with open(drive_page, "rb") as f:
+                        self._send(f.read(), "text/html; charset=utf-8")
+                elif path == "/scene.json":
+                    self._send(json.dumps(station.view).encode(), "application/json")
+                elif path == "/state.json":
+                    self._send(json.dumps(station.state).encode(), "application/json")
+                elif path.startswith("/mesh/") and path[6:] in station.meshes:
+                    with open(os.path.join(station.mesh_dir, path[6:]), "rb") as f:
+                        self._send(f.read(), "model/stl")
                 else:
                     self.send_error(404)
+
+            def do_POST(self):
+                # JSON only, so another website cannot drive the robot with a plain form post.
+                if (station is None or self.path != "/control"
+                        or self.headers.get("Content-Type") != "application/json"):
+                    return self.send_error(404)
+                try:
+                    length = min(int(self.headers.get("Content-Length", 0)), 1000)
+                    station.control(json.loads(self.rfile.read(length)))
+                except (ValueError, TypeError, AttributeError):
+                    return self.send_error(400)
+                self.send_response(204)
+                self.end_headers()
 
             def _send(self, body, ctype):
                 self.send_response(200)

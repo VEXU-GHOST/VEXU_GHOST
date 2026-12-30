@@ -1,0 +1,26 @@
+# The drivable robot, modelled on Clyde. Metres, kg, seconds.
+# base_link is the turning centre at floor level: +x forward, +y left.
+
+# Footprint: 11_Robots/ghost_override/urdf/ghost_override.urdf.xacro
+front: 0.2286
+back: -0.1524
+width: 0.381
+# Drivetrain: 11_Robots/ghost_override/config/base_ros_config.yaml (2.75" wheels, 12.69" track)
+wheel_radius: 0.0349
+track_width: 0.3223
+top_speed: 2.18          # tank_model.cpp: max base velocity for these wheels and gearing
+# 10 motors on 600 rpm cartridges; combined stall torque at the wheels, per side
+side_stall_torque: 1.5
+# Camera mount: ghost_override.urdf.xacro (RealSense, 20 deg down, 15 deg inward)
+camera: [0.193675, -0.0479298, 0.342417, 0.0, 0.349066, 0.261799]
+camera_hfov: 1.204       # D435 colour, 69 deg
+camera_fps: 10
+
+# !! ESTIMATES !!  Neither repo records these.
+mass: 6.8                # about 15 lb
+lift_travel: 0.60        # baby_jerry lift_slide limit (assets repo, adding_lift_viz branch)
+lift_speed: 0.35
+lift_force: 90.0
+claw_reach: 0.29         # claw centre ahead of the turning centre
+claw_height: 0.040       # claw centre above the floor with the lift down
+start: [-1.45, 0.0, 0.0] # x, y, heading

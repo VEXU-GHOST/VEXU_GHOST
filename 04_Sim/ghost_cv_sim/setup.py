@@ -14,6 +14,7 @@ setup(
         ("share/" + package_name, ["package.xml"]),
         (os.path.join("share", package_name, "launch"), glob("launch/*.py")),
         (os.path.join("share", package_name, "worlds"), glob("worlds/*.world")),
+        (os.path.join("share", package_name, "web"), glob("web/*.html")),
         (os.path.join("share", package_name, "config"), glob("config/*.yaml")),
         (os.path.join("share", package_name, "config", "scenarios"), glob("config/scenarios/*.yaml")),
     ],
@@ -30,6 +31,7 @@ setup(
             "camera_scanner = ghost_cv_sim.camera_scanner_node:main",
             "cv_detector = ghost_cv_sim.cv_detector_node:main",
             "cv_evaluator = ghost_cv_sim.evaluator_node:main",
+            "cv_driver = ghost_cv_sim.driver_node:main",
         ],
     },
 )

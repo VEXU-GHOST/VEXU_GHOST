@@ -2,13 +2,14 @@
 import math
 import os
 import random
+import tempfile
 import unittest
 import xml.etree.ElementTree as ET
 
 import numpy as np
 import yaml
 
-from ghost_cv_sim import metrics, scene, viewpoints
+from ghost_cv_sim import field, metrics, robot, scene, viewpoints
 from ghost_cv_sim.geometry import (intrinsics_from_fov, look_at_yaw_pitch, project_points,
                                    quat_from_rpy, rot_from_quat, slerp_quat)
 
@@ -135,6 +136,69 @@ def gtrow(i, cls, box, status="expected", depth=1.0):
 
 def det(cls, box, conf=0.9):
     return {"class_name": cls, "confidence": conf, "x1": box[0], "y1": box[1], "x2": box[2], "y2": box[3]}
+
+
+PKG = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+
+
+PHYSICS = {"pin_mass": 0.1, "cup_mass": 0.08, "friction": 0.8}
+
+
+class FieldTest(unittest.TestCase):
+    def test_field_splits_into_the_match_start_layout(self):
+        assets = field.assets_dir(os.path.join(PKG, "..", ".."))
+        if not os.path.isfile(os.path.join(assets, "meshes", "colored", "material_1.stl")):
+            self.skipTest("field asset submodule not checked out")
+        with open(os.path.join(PKG, "worlds", "cv_field.world")) as f, tempfile.TemporaryDirectory() as out:
+            world, data = field.build_world(f.read(), assets, PHYSICS, out)
+            root = ET.fromstring(world)
+            uris = [u.text for u in root.iter("uri")]
+            self.assertTrue(all(os.path.isfile(u[7:]) for u in uris))
+        rows, keepout = scene.field_scene(data, CATALOG)
+        kinds = [r["type"] for r in rows]
+        self.assertEqual({k: kinds.count(k) for k in set(kinds)},
+                         {"RedBluePin": 4, "BlueYellowPin": 8, "RedYellowPin": 8,
+                          "YellowPin": 17, "Cup": 36, "Goal": 9})
+        self.assertEqual(len([m for m in root.iter("model") if m.get("name").startswith("piece_")]), 73)
+        spawned = scene.generate_scene(CATALOG, {"Cup": 30}, 1.783, 0.15, random.Random(1), keepout=keepout)
+        for o in spawned:
+            for x, y, r in keepout:
+                self.assertGreaterEqual(math.hypot(o["x"] - x, o["y"] - y), r)
+        # standing red/blue pins: two red side up, two blue side up, as in the CAD
+        flips = sorted(round(r["quat"][0]) for r in rows if r["type"] == "RedBluePin")
+        self.assertEqual(flips, [0, 0, 1, 1])
+
+    def test_ground_truth_follows_a_moved_piece(self):
+        sc = [{"model": "piece_0", "pos": [0.0, 0.0, 0.1], "quat": [0, 0, 0, 1], "x": 0.0, "y": 0.0}]
+        self.assertFalse(scene.move_pieces(sc, {"piece_0": ((0.001, 0, 0.1), (0, 0, 0, 1))}))
+        self.assertTrue(scene.move_pieces(sc, {"piece_0": ((0.5, 0, 0.04), (0, 0.7071, 0, 0.7071))}))
+        self.assertEqual(sc[0]["x"], 0.5)
+
+    def test_goals_occlude_but_are_not_reported(self):
+        def block(i, x, half, **extra):
+            pts = [[dx, dy, z] for dx in (-.02, .02) for dy in (-half, half) for z in (0, .2)]
+            return dict(id=i, type="Cup", class_name="Cup", x=x, y=0.0, yaw=0.0, points=pts, **extra)
+        p, q = cam((0, 0, 0.1))
+        rows = scene.project_objects([block(0, 0.5, 0.2, occluder=True), block(1, 1.2, 0.03)],
+                                     CATALOG, p, q, INTR, (W, H))
+        self.assertEqual([r["id"] for r in rows], [1])
+        self.assertEqual(rows[0]["status"], "ignore")
+
+
+class RobotTest(unittest.TestCase):
+    def test_robot_sdf_matches_the_config(self):
+        with open(os.path.join(PKG, "config", "robot.yaml")) as f:
+            cfg = yaml.safe_load(f)
+        model = ET.fromstring(robot.robot_sdf(cfg, [(0, 0, 0.2)], "/x/plugin.so"))
+        self.assertEqual({j.get("name") for j in model.findall("joint")},
+                         {"left_wheel_joint", "right_wheel_joint", "lift_joint"})
+        self.assertAlmostEqual(float(model.find("plugin/track_width").text), 0.3223, places=4)
+        self.assertEqual(model.find(".//sensor/camera/image/width").text, "640")
+        # nothing on the robot reaches below the floor or beyond the footprint at the back
+        for rows in robot.parts(cfg).values():
+            for c, s, _, _ in rows:
+                self.assertGreater(c[2] - s[2] / 2, 0.0)
+                self.assertGreaterEqual(c[0] - s[0] / 2, cfg["back"] - 1e-6)
 
 
 class MetricsTest(unittest.TestCase):
